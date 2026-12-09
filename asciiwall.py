@@ -1,0 +1,2996 @@
+#!/usr/bin/env python3
+"""
+asciiwall - papel de parede ASCII ao vivo para Linux (sem navegador).
+
+Desenha direto na camada de fundo do desktop usando GTK3 + Cairo.
+Inspirado nos efeitos da asciify-engine (asciify.org), reescrito do zero e nativo.
+
+Fundos CPU: contour | rain | wave | stars | image
+Fundos GPU: fluid | swell | drift | halo | caustics | contour | ripple | mesh |
+            interference | constellation | cascade | estuary | capillary | shockwave | field
+Cursor trail: rastro de caracteres/interacao com o campo, conforme o renderizador.
+
+Dependencias: GTK3, PyGObject e PyCairo; NumPy para contour CPU e cursor trail CPU.
+
+Exemplos:
+  ./asciiwall.py --effect contour                    # contour CPU + trail
+  ./asciiwall.py --effect caustics --palette ocean   # efeito OpenGL
+  ./asciiwall.py --renderer gl --effect contour      # contour OpenGL
+  ./asciiwall.py --effect rain --no-trail             # chuva CPU sem NumPy
+  ./asciiwall.py --effect image --image ~/foto.jpg --color-mode full
+  ./asciiwall.py --doctor                             # diagnostico
+"""
+
+import argparse
+import fcntl
+import json
+import math
+import os
+import random
+import signal
+import shutil
+import socket
+import sys
+import time
+
+DEFAULT_CHARSET = " .:-=+*#%@"  # do mais vazio ao mais denso
+DEFAULT_RAIN_CHARS = "01abcdefghijklmnopqrstuvwxyz$+-*/=%\"'#&_(),.;:?!\\|{}<>[]^~"
+
+
+# --------------------------------------------------------------------------
+# Utilidades
+# --------------------------------------------------------------------------
+
+def parse_color(s):
+    s = s.strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        raise ValueError(f"cor invalida: {s!r}")
+    return tuple(int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def lighten(color, amount):
+    return tuple(c + (1.0 - c) * amount for c in color)
+
+
+def rgba(color, alpha):
+    return (round(color[0], 3), round(color[1], 3), round(color[2], 3), round(alpha, 2))
+
+
+def need_numpy(what):
+    try:
+        import numpy as np
+        return np
+    except ImportError:
+        if shutil.which("dnf"):
+            install = "sudo dnf install python3-numpy"
+        elif shutil.which("pacman"):
+            install = "sudo pacman -S python-numpy"
+        elif shutil.which("apt"):
+            install = "sudo apt install python3-numpy"
+        else:
+            install = "instale o NumPy para o Python 3 usando o gerenciador da sua distribuicao"
+        raise SystemExit(f"'{what}' precisa de NumPy. Instale com: {install}")
+
+
+class Metrics:
+    """Tamanho da celula e mapa caractere -> indice de glifo do Cairo."""
+
+    def __init__(self, glyph_fn, cell_w, cell_h, ascent):
+        self._glyph_fn = glyph_fn
+        self._cache = {}
+        self.cell_w = cell_w
+        self.cell_h = cell_h
+        self.ascent = ascent
+
+    def glyph(self, ch):
+        g = self._cache.get(ch)
+        if g is None:
+            g = self._glyph_fn(ch)
+            self._cache[ch] = g
+        return g
+
+    def pos(self, col, row):
+        return col * self.cell_w, row * self.cell_h + self.ascent
+
+
+def make_cairo_metrics(font, size):
+    import cairo
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+    ctx = cairo.Context(surf)
+    ctx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+    ctx.set_font_size(size)
+    fe = ctx.font_extents()  # (ascent, descent, height, max_x_adv, max_y_adv)
+    cell_w = max(1.0, ctx.text_extents("M").x_advance)
+    cell_h = max(1.0, fe[0] + fe[1])
+    sf = ctx.get_scaled_font()
+
+    def glyph_fn(ch):
+        glyphs = sf.text_to_glyphs(0, 0, ch, False)
+        return glyphs[0][0]
+
+    return Metrics(glyph_fn, cell_w, cell_h, fe[0])
+
+
+# --------------------------------------------------------------------------
+# Cursor trail: campo de "rastro" por celula (1 no cursor, decai em < 1 s)
+# --------------------------------------------------------------------------
+
+class Trail:
+    def __init__(self, cols, rows, m, args):
+        np = need_numpy("cursor trail")
+        self.np = np
+        self.cols, self.rows, self.m = cols, rows, m
+        self.radius = args.trail_radius
+        self.tau = max(0.05, args.trail_fade)
+        self.color = args.trail_rgb
+        self.charset = args.charset
+        self.gl = [m.glyph(c) for c in self.charset]
+        self.W = np.zeros((rows, cols), np.float32)
+        self.X = (np.arange(cols, dtype=np.float32) + 0.5) * m.cell_w
+        self.Y = (np.arange(rows, dtype=np.float32) + 0.5) * m.cell_h
+        self.last = None
+        self.alive = False
+
+    def update(self, pos, dt):
+        if self.alive:
+            self.W *= math.exp(-dt / self.tau)
+        if pos is not None:
+            if self.last is None:
+                self._stamp(*pos)
+            else:
+                dx, dy = pos[0] - self.last[0], pos[1] - self.last[1]
+                dist = math.hypot(dx, dy)
+                if dist > 0.5:  # parado = nao estampa: o rastro some e a CPU descansa
+                    steps = min(40, int(dist / (self.radius * 0.4)) + 1)
+                    for i in range(1, steps + 1):
+                        f = i / steps
+                        self._stamp(self.last[0] + dx * f, self.last[1] + dy * f)
+        self.last = pos
+        self.W[self.W < 0.06] = 0.0
+        self.alive = bool(self.W.any())
+
+    def bbox(self):
+        """(c0, r0, c1, r1) em celulas da area com rastro, ou None."""
+        if not self.alive:
+            return None
+        np = self.np
+        c = np.flatnonzero(self.W.any(axis=0))
+        r = np.flatnonzero(self.W.any(axis=1))
+        if c.size == 0:
+            return None
+        return int(c[0]), int(r[0]), int(c[-1]) + 1, int(r[-1]) + 1
+
+    def _stamp(self, px, py):
+        np = self.np
+        R, m = self.radius, self.m
+        c0 = max(0, int((px - R) / m.cell_w))
+        c1 = min(self.cols, int((px + R) / m.cell_w) + 2)
+        r0 = max(0, int((py - R) / m.cell_h))
+        r1 = min(self.rows, int((py + R) / m.cell_h) + 2)
+        if c0 >= c1 or r0 >= r1:
+            return
+        dx = (self.X[c0:c1] - px)[None, :]
+        dy = (self.Y[r0:r1] - py)[:, None]
+        d = np.sqrt(dx * dx + dy * dy)
+        v = np.clip(1.0 - d / R, 0.0, 1.0) ** 1.5
+        sub = self.W[r0:r1, c0:c1]
+        np.maximum(sub, v, out=sub)
+
+    def render(self):
+        """-> (retangulos a apagar, {cor: [glifos]}). Mais denso perto do cursor."""
+        np = self.np
+        n = len(self.gl)
+        idx = (self.W * (n - 1) + 0.5).astype(np.int32)
+        rs, cs = np.nonzero(idx > 0)
+        m = self.m
+        rects, out = [], {}
+        for r, c in zip(rs.tolist(), cs.tolist()):
+            i = int(idx[r, c])
+            w = float(self.W[r, c])
+            rects.append((c * m.cell_w, r * m.cell_h, m.cell_w, m.cell_h, r, c))
+            key = rgba(self.color, 0.3 + 0.7 * w)
+            out.setdefault(key, []).append(
+                (self.gl[i], c * m.cell_w, r * m.cell_h + m.ascent))
+        return rects, out
+
+
+# --------------------------------------------------------------------------
+# Efeitos. Cada um devolve {(r,g,b,a): [(glifo, x, y), ...]} por frame.
+# Agrupar por cor permite desenhar milhares de celulas com poucas chamadas.
+# --------------------------------------------------------------------------
+
+class Effect:
+    static = False  # True => desenha uma vez so (sem custo de CPU depois)
+
+    def frame(self, t, dt, wake=None):
+        raise NotImplementedError
+
+
+def box_blur(np, a, r, axis):
+    """Media em janela (2r+1) ao longo de um eixo, via soma acumulada."""
+    if r <= 0:
+        return a
+    if axis == 1:
+        return box_blur(np, a.T, r, 0).T
+    ap = np.pad(a, ((r + 1, r), (0, 0)), mode="edge")
+    cs = np.cumsum(ap, axis=0, dtype=np.float32)
+    n = a.shape[0]
+    return (cs[2 * r + 1:2 * r + 1 + n] - cs[:n]) / (2 * r + 1)
+
+
+class Contour(Effect):
+    """Curvas de nivel de um terreno que deriva; o cursor levanta o terreno.
+
+    style 'bands': faixas com densidade de caractere em degrade + glow (como no site)
+    style 'lines': linhas finas de 1 celula
+    """
+
+    GLYPHS = "-\\|/"  # direcao da linha: horizontal, \, vertical, /
+
+    def __init__(self, cols, rows, m, args):
+        self.np = np = need_numpy("contour")
+        self.cols, self.rows, self.m = cols, rows, m
+        self.base = args.rgb
+        self.accent = args.accent_rgb
+        self.speed = args.speed
+        self.style = args.style
+        self.half_w = max(0.5, args.line_width) * m.cell_w
+        self.glow_k = max(0.0, args.glow)
+        self.glow_r = max(1, int(args.glow_radius))
+        self.glow = None
+        self.codes = None            # (linhas, colunas): 0 = vazio, senao classe*n + nivel
+        self.want_batches = True     # o Wall pede so os codigos quando vai atualizar por diferenca
+        self.supports_patch = args.style == "bands" and not args.no_patch
+        self.want_glow = True   # o Wall desliga quando nao precisa do glow neste quadro
+        self.min_level = max(1, args.min_level)
+        self.charset = args.charset
+        self.ramp = [m.glyph(c) for c in self.charset]
+        self.ramp_np = np.array(self.ramp, dtype=np.int64)
+        self.gl = np.array([m.glyph(c) for c in self.GLYPHS], dtype=np.int64)
+        self.X = ((np.arange(cols, dtype=np.float32) + 0.5) * m.cell_w)[None, :]
+        self.Y = ((np.arange(rows, dtype=np.float32) + 0.5) * m.cell_h)[:, None]
+        rng = random.Random(args.seed)
+        self.waves = []
+        for i in range(9):
+            lam = rng.uniform(170, 520) * args.scale
+            ang = rng.uniform(0, math.tau)
+            k = math.tau / lam
+            amp = 1.0 / (i + 1) ** 0.15
+            drift = rng.uniform(0.05, 0.20) * rng.choice((-1, 1))
+            self.waves.append((k * math.cos(ang), k * math.sin(ang), amp,
+                               rng.uniform(0, math.tau), drift))
+        # gradiente tipico do terreno -> converte 'celulas' em unidades do campo
+        g_rms = math.sqrt(sum((w[2] * math.hypot(w[0], w[1])) ** 2 for w in self.waves) / 2)
+        self.spacing = max(1.0, args.spacing) * m.cell_w * g_rms
+        self.warp = args.warp * self.spacing  # aneis levantados pelo cursor
+        self.key_line = rgba(self.base, 0.42)
+        self.key_index = rgba(self.accent, 0.95)
+
+    def _terrain(self, tt, wake):
+        np = self.np
+        f = np.zeros((self.rows, self.cols), np.float32)
+        for kx, ky, amp, ph, drift in self.waves:
+            f += amp * np.sin(kx * self.X + ky * self.Y + (ph + drift * tt))
+        if wake is not None and self.warp:
+            f += self.warp * wake  # o cursor levanta o terreno: curvas fazem aneis
+        return f
+
+    def frame(self, t, dt, wake=None):
+        tt = t * self.speed
+        f = self._terrain(tt, wake)
+        if self.style == "lines":
+            self.glow = None
+            self.codes = None
+            return self._lines(f)
+        return self._bands(f, tt)
+
+    # ---- faixas com degrade de densidade + glow --------------------------
+    def _bands(self, f, tt):
+        np = self.np
+        m, s = self.m, self.spacing
+        gy, gx = np.gradient(f, m.cell_h, m.cell_w)
+        gmag = np.maximum(np.hypot(gx, gy), 1e-5)
+        level = np.rint(f / s)
+        dist_px = np.abs(f - level * s) / gmag          # distancia a curva mais proxima, em px
+        inten = np.clip(1.0 - dist_px / self.half_w, 0.0, 1.0)
+        index = (level.astype(np.int32) % 5) == 0
+        # linhas-mestras sempre densas; as demais variam devagar ao longo do traco
+        mod = 0.5 + 0.5 * np.sin(self.X * 0.011 + self.Y * 0.017 + tt * 0.35)
+        inten = inten * np.where(index, 1.0, 0.68 + 0.32 * mod)
+
+        n = len(self.ramp)
+        idx = (inten * (n - 1) + 0.5).astype(np.int32)
+        # codigo da celula: 0 = vazio; senao (linha-mestra? n : 0) + nivel do degrade
+        self.codes = np.where(idx >= self.min_level, index.astype(np.int32) * n + idx, 0)
+        if self.glow_k > 0 and self.want_glow:
+            self.glow = self._make_glow(inten)
+        if not self.want_batches:
+            return {}
+        return self.batches(*np.nonzero(self.codes))
+
+    def batches(self, rs, cs):
+        """{cor: [(glifo, x, y)]} para as celulas (rs, cs), agrupadas por codigo."""
+        np = self.np
+        n = len(self.ramp)
+        out = {}
+        if rs.size == 0:
+            return out
+        cw, chh, asc = self.m.cell_w, self.m.cell_h, self.m.ascent
+        code = self.codes[rs, cs]
+        order = np.argsort(code, kind="stable")
+        code, rs, cs = code[order], rs[order], cs[order]
+        glyphs = self.ramp_np[code % n].tolist()
+        xs = (cs * cw).tolist()
+        ys = (rs * chh + asc).tolist()
+        cuts = (np.flatnonzero(np.diff(code)) + 1).tolist()
+        starts, ends = [0] + cuts, cuts + [int(code.size)]
+        for lo, hi in zip(starts, ends):
+            cls, lvl = divmod(int(code[lo]), n)
+            key = rgba(self.accent if cls else self.base, 0.22 + 0.78 * lvl / (n - 1))
+            out[key] = list(zip(glyphs[lo:hi], xs[lo:hi], ys[lo:hi]))
+        return out
+
+    def _make_glow(self, inten):
+        """Camada pequena (1 pixel por celula) ARGB32 pre-multiplicada.
+        Desenhada esticada com filtro bilinear = glow suave a quase custo zero."""
+        np = self.np
+        g = inten
+        for _ in range(2):
+            g = box_blur(np, box_blur(np, g, self.glow_r, 0), self.glow_r, 1)
+        a = np.clip(g * self.glow_k, 0.0, 0.55)
+        r, gr, b = self.base
+        arr = (((a * 255).astype(np.uint32) << 24) |
+               ((a * r * 255).astype(np.uint32) << 16) |
+               ((a * gr * 255).astype(np.uint32) << 8) |
+               (a * b * 255).astype(np.uint32))
+        return np.ascontiguousarray(arr)
+
+    # ---- linhas finas (estilo antigo) -------------------------------------
+    def _lines(self, f):
+        np = self.np
+        b = np.floor(f / self.spacing).astype(np.int32)
+        bR = np.empty_like(b); bR[:, :-1] = b[:, 1:]; bR[:, -1] = b[:, -1]
+        bD = np.empty_like(b); bD[:-1, :] = b[1:, :]; bD[-1, :] = b[-1, :]
+        line = (b != bR) | (b != bD)
+        level = np.where(b != bR, np.maximum(b, bR), np.maximum(b, bD))
+        index = line & (level % 5 == 0)
+
+        gy, gx = np.gradient(f, self.m.cell_h, self.m.cell_w)
+        theta = np.arctan2(gx, -gy)  # direcao da linha = perpendicular ao gradiente
+        q = (((theta + math.pi / 8) % math.pi) / (math.pi / 4)).astype(np.int32) % 4
+
+        out = {}
+        cw, chh, asc = self.m.cell_w, self.m.cell_h, self.m.ascent
+        for key, mask in ((self.key_line, line & ~index), (self.key_index, index)):
+            rs, cs = np.nonzero(mask)
+            if rs.size:
+                g = self.gl[q[rs, cs]].tolist()
+                xs = (cs * cw).tolist()
+                ys = (rs * chh + asc).tolist()
+                out[key] = list(zip(g, xs, ys))
+        return out
+
+
+class Rain(Effect):
+    LEVELS = 10
+
+    def __init__(self, cols, rows, m, args):
+        self.cols, self.rows, self.m = cols, rows, m
+        self.base = args.rgb
+        self.speed = args.speed
+        self.density = max(0.05, min(1.0, args.density))
+        chars = args.rain_chars or DEFAULT_RAIN_CHARS
+        self.gl = [m.glyph(c) for c in chars]
+        self.grid = [[random.randrange(len(self.gl)) for _ in range(rows)]
+                     for _ in range(cols)]
+        self.drops = [self._spawn(initial=True) for _ in range(cols)]
+
+    def _spawn(self, initial=False):
+        length = random.randint(max(4, self.rows // 5), max(6, int(self.rows * 0.7)))
+        v = random.uniform(6.0, 16.0)
+        gap = random.uniform(0, self.rows * (1.0 / self.density - 1.0 + 0.5))
+        y = random.uniform(-self.rows, self.rows) if initial else -gap
+        return [y, v, length]
+
+    def frame(self, t, dt, wake=None):
+        out = {}
+        L = self.LEVELS
+        head_key = rgba((1.0, 1.0, 1.0), 0.95)
+        for c, d in enumerate(self.drops):
+            d[0] += d[1] * dt * self.speed
+            if d[0] - d[2] > self.rows:
+                self.drops[c] = d = self._spawn()
+            head = int(d[0])
+            length = d[2]
+            col_grid = self.grid[c]
+            for k in range(length):
+                r = head - k
+                if r < 0 or r >= self.rows:
+                    continue
+                if random.random() < 0.015:
+                    col_grid[r] = random.randrange(len(self.gl))
+                if k == 0:
+                    key = head_key
+                else:
+                    lv = int((1.0 - k / length) * (L - 1))
+                    key = rgba(self.base, 0.12 + 0.78 * lv / (L - 1))
+                x, y = self.m.pos(c, r)
+                out.setdefault(key, []).append((self.gl[col_grid[r]], x, y))
+        return out
+
+
+class Wave(Effect):
+    def __init__(self, cols, rows, m, args):
+        self.cols, self.rows, self.m = cols, rows, m
+        self.base = args.rgb
+        self.speed = args.speed
+        self.charset = args.charset
+        self.gl = [m.glyph(c) for c in self.charset]
+
+    def frame(self, t, dt, wake=None):
+        t *= self.speed
+        cols, rows = self.cols, self.rows
+        n = len(self.gl)
+        a1 = [math.sin(c * 0.09 + t * 0.9) for c in range(cols)]
+        sa = [math.sin(c * 0.045 + t * 1.3) for c in range(cols)]
+        ca = [math.cos(c * 0.045 + t * 1.3) for c in range(cols)]
+        b1 = [math.sin(r * 0.17 - t * 0.7) for r in range(rows)]
+        sb = [math.sin(r * 0.09) for r in range(rows)]
+        cb = [math.cos(r * 0.09) for r in range(rows)]
+        out = {}
+        keys = [rgba(self.base, 0.1 + 0.9 * i / (n - 1)) for i in range(n)]
+        for r in range(rows):
+            y = r * self.m.cell_h + self.m.ascent
+            for c in range(cols):
+                v = (a1[c] + b1[r] + sa[c] * cb[r] + ca[c] * sb[r]) * 0.25 + 0.5
+                idx = int(v * (n - 1) + 0.5)
+                if idx <= 0:
+                    continue
+                if idx >= n:
+                    idx = n - 1
+                out.setdefault(keys[idx], []).append((self.gl[idx], c * self.m.cell_w, y))
+        return out
+
+
+class Stars(Effect):
+    CHARS = ".+*"
+
+    def __init__(self, cols, rows, m, args):
+        self.cols, self.rows, self.m = cols, rows, m
+        self.base = args.rgb
+        self.speed = args.speed
+        self.gl = [m.glyph(c) for c in self.CHARS]
+        count = max(20, int(cols * rows * 0.035 * max(0.2, args.density * 2)))
+        self.stars = [[random.uniform(0, cols), random.uniform(0, rows),
+                       random.random(), random.random() * 6.28]
+                      for _ in range(count)]
+
+    def frame(self, t, dt, wake=None):
+        out = {}
+        for s in self.stars:
+            s[0] -= (0.4 + s[2] * 5.0) * dt * self.speed
+            if s[0] < 0:
+                s[0] = self.cols - 1e-3
+                s[1] = random.uniform(0, self.rows)
+                s[2] = random.random()
+            c, r = int(s[0]), int(s[1])
+            if r >= self.rows:
+                continue
+            tw = 0.75 + 0.25 * math.sin(t * 2.0 + s[3])
+            gi = 0 if s[2] < 0.5 else (1 if s[2] < 0.85 else 2)
+            key = rgba(self.base, (0.25 + 0.75 * s[2]) * tw)
+            x, y = self.m.pos(c, r)
+            out.setdefault(key, []).append((self.gl[gi], x, y))
+        return out
+
+
+class ImageAscii(Effect):
+    def __init__(self, cols, rows, m, args, px_w, px_h):
+        from gi.repository import GdkPixbuf
+        self.cols, self.rows, self.m = cols, rows, m
+        self.base = args.rgb
+        self.charset = args.charset
+        self.gl = [m.glyph(c) for c in self.charset]
+        self.invert = args.invert
+        self.full = args.color_mode == "full"
+        self.shimmer = args.shimmer
+        self.speed = args.speed
+        self.static = self.shimmer <= 0
+        self._cache = None
+
+        pb = GdkPixbuf.Pixbuf.new_from_file(args.image)
+        iw, ih = pb.get_width(), pb.get_height()
+        scale = max(px_w / iw, px_h / ih)  # "cover"
+        sw, sh = max(1, int(iw * scale + 0.5)), max(1, int(ih * scale + 0.5))
+        pb = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+        ox, oy = max(0, (sw - px_w) // 2), max(0, (sh - px_h) // 2)
+        pb = pb.new_subpixbuf(ox, oy, min(px_w, sw), min(px_h, sh))
+        pb = pb.scale_simple(cols, rows, GdkPixbuf.InterpType.HYPER)
+
+        data = pb.get_pixels()
+        stride, nch = pb.get_rowstride(), pb.get_n_channels()
+        self.lum, self.rgbq = [], []
+        for r in range(rows):
+            lrow, crow = [], []
+            for c in range(cols):
+                i = r * stride + c * nch
+                R, G, B = data[i], data[i + 1], data[i + 2]
+                l = (0.2126 * R + 0.7152 * G + 0.0722 * B) / 255.0
+                lrow.append(1.0 - l if self.invert else l)
+                crow.append(((R >> 5) / 7.0, (G >> 5) / 7.0, (B >> 5) / 7.0))
+            self.lum.append(lrow)
+            self.rgbq.append(crow)
+
+    def frame(self, t, dt, wake=None):
+        if self._cache is not None:
+            return self._cache
+        n = len(self.gl)
+        out = {}
+        tt = t * self.speed
+        amp = self.shimmer
+        cw, chh, asc = self.m.cell_w, self.m.cell_h, self.m.ascent
+        for r in range(self.rows):
+            y = r * chh + asc
+            lrow, crow = self.lum[r], self.rgbq[r]
+            sr = math.sin(r * 0.11 - tt * 0.8) if amp > 0 else 0.0
+            for c in range(self.cols):
+                l = lrow[c]
+                if amp > 0:
+                    l += amp * (math.sin(c * 0.07 + tt) + sr) * 0.5
+                idx = int(l * (n - 1) + 0.5)
+                if idx <= 0:
+                    continue
+                if idx >= n:
+                    idx = n - 1
+                if self.full:
+                    key = rgba(crow[c], 0.35 + 0.65 * idx / (n - 1))
+                else:
+                    key = rgba(self.base, 0.15 + 0.85 * idx / (n - 1))
+                out.setdefault(key, []).append((self.gl[idx], c * cw, y))
+        if self.static:
+            self._cache = out
+        return out
+
+
+def make_effect(args, cols, rows, m, px_w, px_h):
+    if args.effect == "contour":
+        return Contour(cols, rows, m, args)
+    if args.effect == "rain":
+        return Rain(cols, rows, m, args)
+    if args.effect == "wave":
+        return Wave(cols, rows, m, args)
+    if args.effect == "stars":
+        return Stars(cols, rows, m, args)
+    if args.effect == "image":
+        return ImageAscii(cols, rows, m, args, px_w, px_h)
+    raise SystemExit(f"efeito desconhecido: {args.effect}")
+
+
+# --------------------------------------------------------------------------
+# Posicao global do mouse (um wallpaper normalmente nao recebe eventos)
+# --------------------------------------------------------------------------
+
+def hypr_socket():
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        return None
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    for base in ([f"{rt}/hypr/{sig}"] if rt else []) + [f"/tmp/hypr/{sig}"]:
+        p = base + "/.socket.sock"
+        if os.path.exists(p):
+            return p
+    return None
+
+
+class HyprPointer:
+    name = "hyprland"
+    global_pos = True
+
+    def __init__(self, path):
+        self.path = path
+
+    def poll(self):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(0.05)
+            s.connect(self.path)
+            s.sendall(b"j/cursorpos")
+            data = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            s.close()
+            j = json.loads(data)
+            return float(j["x"]), float(j["y"])
+        except (OSError, ValueError, KeyError):
+            return None
+
+
+class X11Pointer:
+    name = "x11"
+    global_pos = True
+
+    def __init__(self, display):
+        self.ptr = display.get_default_seat().get_pointer()
+
+    def poll(self):
+        _screen, x, y = self.ptr.get_position()
+        return float(x), float(y)
+
+
+class EventsPointer:
+    """Wayland generico: so ha eventos quando o mouse esta sobre o wallpaper."""
+    name = "events"
+    global_pos = False
+
+    def poll(self):
+        return None
+
+
+def display_is_wayland(display):
+    """Detecta o backend realmente usado pelo GDK (nao apenas a sessao)."""
+    name = type(display).__name__.lower()
+    return "wayland" in name or name.startswith("gdkwayland")
+
+
+def make_pointer(args, display):
+    mode = args.pointer
+    if mode == "none" or not args.trail:
+        return None
+    if mode in ("auto", "hyprland"):
+        path = hypr_socket()
+        if path:
+            return HyprPointer(path)
+        if mode == "hyprland":
+            raise SystemExit("--pointer hyprland, mas nao achei o socket do Hyprland")
+    if mode in ("auto", "x11") and "x11" in type(display).__name__.lower():
+        return X11Pointer(display)
+    if mode == "x11":
+        raise SystemExit("--pointer x11, mas a sessao nao e X11")
+    if mode == "events":
+        return EventsPointer()
+    if mode == "auto" and display_is_wayland(display):
+        # Wayland generico nao oferece leitura global e portavel do mouse.
+        # O modo automatico prioriza nao capturar cliques da area de trabalho.
+        return None
+    return EventsPointer()
+
+
+def warn_layer_support(layer, display, args):
+    """Explica quando a janela GTK nao pode ser colocada na camada de wallpaper."""
+    if layer is None and display_is_wayland(display) and not args.no_layer:
+        print("aviso: o backend Wayland nao disponibilizou wlr-layer-shell. "
+              "No GNOME/Mutter isso e esperado: o compositor nao implementa esse protocolo. "
+              "O fallback DESKTOP nao garante uma janela atras dos icones; o programa pode "
+              "nao funcionar como wallpaper real nesta sessao. --no-layer nao contorna essa limitacao.",
+              file=sys.stderr)
+    if args.pointer == "events":
+        print("aviso: --pointer events usa eventos locais da janela; ela pode interceptar "
+              "cliques enquanto o ponteiro estiver sobre o wallpaper. Use apenas se aceitar isso.",
+              file=sys.stderr)
+
+
+def warn_pointer_fallback(pointer, display, args):
+    if pointer is None and args.pointer == "auto" and args.trail and display_is_wayland(display):
+        print("aviso: o modo automatico nao encontrou uma fonte global do mouse; "
+              "rastro do cursor desativado para preservar os cliques do desktop. "
+              "--pointer events habilita eventos locais, mas pode capturar cliques.",
+              file=sys.stderr)
+
+
+# --------------------------------------------------------------------------
+# Janela GTK (uma por monitor)
+# --------------------------------------------------------------------------
+
+GLOW_DT = 0.4  # segundos entre atualizacoes do glow (muda muito devagar)
+SIM_FPS = {"contour": 20.0, "rain": 30.0, "wave": 20.0, "stars": 30.0, "image": 20.0}
+
+
+def run_gtk(args):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+    import cairo
+
+    layer = None
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell as layer
+        if not layer.is_supported():
+            layer = None
+    except (ValueError, ImportError):
+        layer = None
+    if args.no_layer:
+        layer = None
+    warn_layer_support(layer, Gdk.Display.get_default(), args)
+
+    metrics = make_cairo_metrics(args.font, args.font_size)
+    display = Gdk.Display.get_default()
+    pointer = make_pointer(args, display)
+    warn_pointer_fallback(pointer, display, args)
+    use_events = isinstance(pointer, EventsPointer)
+    sim_fps = args.sim_fps or SIM_FPS.get(args.effect, 20.0)
+    min_dt = 0.75 / max(1.0, args.fps)
+    sim_dt = 0.85 / max(1.0, sim_fps)  # 0.85: nao perder o quadro por jitter do vsync
+
+    fopts = cairo.FontOptions()
+    fopts.set_antialias(cairo.ANTIALIAS_NONE if args.aa == "none" else cairo.ANTIALIAS_GRAY)
+
+    shared = {"t": 0.0, "pos": None}
+
+    def poll_pointer(now):
+        if pointer is None or not pointer.global_pos:
+            return None
+        if now - shared["t"] >= 0.004:
+            shared["pos"] = pointer.poll()
+            shared["t"] = now
+        return shared["pos"]
+
+    def setup_font(c):
+        c.set_font_options(fopts)
+        c.select_font_face(args.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        c.set_font_size(args.font_size)
+
+    class Wall(Gtk.Window):
+        def __init__(self, monitor, geo):
+            super().__init__(type=Gtk.WindowType.TOPLEVEL)
+            self.geo = geo
+            self.set_title("asciiwall")
+            self.set_decorated(False)
+            self.set_app_paintable(True)
+            self.set_skip_taskbar_hint(True)
+            self.set_skip_pager_hint(True)
+            self.set_accept_focus(False)
+            self.set_can_focus(False)
+
+            if layer:
+                layer.init_for_window(self)
+                layer.set_layer(self, layer.Layer.BACKGROUND)
+                layer.set_monitor(self, monitor)
+                for edge in (layer.Edge.TOP, layer.Edge.BOTTOM,
+                             layer.Edge.LEFT, layer.Edge.RIGHT):
+                    layer.set_anchor(self, edge, True)
+                layer.set_exclusive_zone(self, -1)
+                layer.set_namespace(self, "asciiwall")
+                if hasattr(layer, "set_keyboard_mode"):
+                    layer.set_keyboard_mode(self, layer.KeyboardMode.NONE)
+                else:
+                    layer.set_keyboard_interactivity(self, False)
+            else:
+                self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+                self.set_default_size(geo.width, geo.height)
+                self.move(geo.x, geo.y)
+                self.stick()
+                self.set_keep_below(True)
+
+            self.area = Gtk.DrawingArea()
+            self.add(self.area)
+            self.area.connect("draw", self.on_draw)
+            self.connect("realize", self.on_realize)
+            self.connect("map", self.on_map)
+            if use_events:
+                self.area.add_events(Gdk.EventMask.POINTER_MOTION_MASK |
+                                     Gdk.EventMask.LEAVE_NOTIFY_MASK)
+                self.area.connect("motion-notify-event", self.on_motion)
+                self.area.connect("leave-notify-event", self.on_leave)
+
+            self.size = None
+            self.effect = None
+            self.trail = None
+            self.local = None
+            self.cache = None       # quadro pronto (backdrop + caracteres)
+            self.backdrop = None    # fundo + glow (atualizado devagar)
+            self.backdrop_t = 0.0
+            self.glow_rgb = None    # cor do glow por celula, para o rastro "apagar" sem buraco
+            self.dirty = True
+            self.prev_bb = None     # area do rastro no quadro anterior
+            self.prev_codes = None  # celulas desenhadas no cache (atualizacao por diferenca)
+            self.sim_cost = 0.0     # media movel do custo de um quadro de fundo
+            self.last_sim = 0.0
+            self.last_tick = 0.0
+            self.t0 = time.monotonic()
+            self.st = {"draws": 0, "draw": 0.0, "sims": 0, "sim": 0.0, "fx": 0.0,
+                       "gl": 0.0, "bd": 0.0, "bds": 0, "patch": 0, "chg": 0.0, "t": self.t0}
+
+        # ---- eventos ------------------------------------------------------
+        def on_realize(self, _w):
+            if not use_events:  # posicao global: a janela fica transparente a cliques
+                self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+
+        def on_map(self, _w):
+            # tick sincronizado com o monitor (vsync), em vez de um timer
+            self.area.add_tick_callback(self.on_tick, None)
+
+        def on_motion(self, _w, ev):
+            self.local = (ev.x, ev.y)
+            return False
+
+        def on_leave(self, _w, _ev):
+            self.local = None
+            return False
+
+        def set_global_pointer(self, gpos):
+            if gpos is None:
+                self.local = None
+                return
+            x, y = gpos[0] - self.geo.x, gpos[1] - self.geo.y
+            inside = 0 <= x < self.geo.width and 0 <= y < self.geo.height
+            self.local = (x, y) if inside else None
+
+        def sim_gap(self):
+            return max(sim_dt, 3.0 * self.sim_cost)
+
+        def on_tick(self, widget, _clock, _data):
+            now = time.monotonic()
+            if now - self.last_tick < min_dt:
+                return True
+            dt = min(0.25, now - self.last_tick) if self.last_tick else 1.0 / 60
+            self.last_tick = now
+            if pointer is not None and pointer.global_pos:
+                self.set_global_pointer(poll_pointer(now))
+            region = None
+            if self.trail is not None:
+                self.trail.update(self.local, dt)
+                bb = self.trail.bbox()
+                prev, self.prev_bb = self.prev_bb, bb
+                boxes = [x for x in (prev, bb) if x is not None]
+                if boxes:
+                    region = (min(x[0] for x in boxes), min(x[1] for x in boxes),
+                              max(x[2] for x in boxes), max(x[3] for x in boxes))
+            eff = self.effect
+            if eff is None:
+                widget.queue_draw()
+                return True
+            sim_due = (not eff.static) and (now - self.last_sim >= self.sim_gap())
+            if self.dirty or sim_due:
+                widget.queue_draw()
+            elif region is not None:
+                # so o retangulo do rastro (anterior + atual): bem menos pixels por quadro
+                c0, r0, c1, r1 = region
+                x = max(0, int(c0 * metrics.cell_w) - 3)
+                y = max(0, int(r0 * metrics.cell_h) - 3)
+                widget.queue_draw_area(x, y, int((c1 - c0) * metrics.cell_w) + 6,
+                                       int((r1 - r0) * metrics.cell_h) + 6)
+            return True
+
+        # ---- desenho --------------------------------------------------------
+        def build_backdrop(self, now):
+            """Fundo + glow (camada cara). Atras dos caracteres, com OVER (caminho rapido)."""
+            t0 = time.perf_counter()
+            c = cairo.Context(self.backdrop)
+            c.set_source_rgb(*args.bg_rgb)
+            c.paint()
+            glow = getattr(self.effect, "glow", None)
+            if glow is not None:
+                import numpy as np
+                gh, gw = glow.shape
+                surf = cairo.ImageSurface.create_for_data(
+                    glow, cairo.FORMAT_ARGB32, gw, gh, gw * 4)
+                c.save()
+                c.scale(metrics.cell_w, metrics.cell_h)
+                c.set_source_surface(surf, 0, 0)
+                pat = c.get_source()
+                pat.set_filter(cairo.FILTER_BILINEAR)
+                pat.set_extend(cairo.EXTEND_PAD)
+                c.paint()
+                c.restore()
+                # cor final por celula (para o rastro apagar sem deixar buraco escuro)
+                a = ((glow >> 24) & 255).astype(np.float32) / 255.0
+                rgb = np.stack([(glow >> 16) & 255, (glow >> 8) & 255, glow & 255],
+                               axis=-1).astype(np.float32) / 255.0
+                bgv = np.array(args.bg_rgb, np.float32)
+                self.glow_rgb = np.clip(rgb + bgv * (1.0 - a)[..., None], 0.0, 1.0)
+            else:
+                self.glow_rgb = None
+            self.backdrop_t = now
+            self.st["bd"] += time.perf_counter() - t0
+            self.st["bds"] += 1
+
+        def patch_cache(self, eff, changed):
+            """Atualiza so as celulas que mudaram: restaura o fundo nelas e redesenha os glifos novos."""
+            import numpy as np
+            c = cairo.Context(self.cache)
+            rs, cs = np.nonzero(changed)
+            cw, chh = metrics.cell_w, metrics.cell_h
+            for r, col in zip(rs.tolist(), cs.tolist()):
+                x0, y0 = math.floor(col * cw), math.floor(r * chh)   # alinhado a pixel: sem bordas borradas
+                c.rectangle(x0, y0, math.ceil((col + 1) * cw) - x0, math.ceil((r + 1) * chh) - y0)
+            c.clip()
+            c.set_operator(cairo.OPERATOR_SOURCE)
+            c.set_source_surface(self.backdrop, 0, 0)
+            c.paint()
+            c.reset_clip()
+            c.set_operator(cairo.OPERATOR_OVER)
+            setup_font(c)
+            keep = eff.codes[rs, cs] > 0
+            for key, glyphs in eff.batches(rs[keep], cs[keep]).items():
+                c.set_source_rgba(*key)
+                c.show_glyphs(glyphs)
+
+        def render_cache(self, now, dt_sim):
+            import numpy as np
+            t0 = time.perf_counter()
+            eff = self.effect
+            wake_on = self.trail is not None and self.trail.alive
+            has_glow = getattr(eff, "glow_k", 0) > 0
+            bd_every = 0.1 if wake_on else GLOW_DT
+            need_bd = self.dirty or (has_glow and now - self.backdrop_t >= bd_every)
+            # por diferenca: so quando o fundo (backdrop) nao mudou neste quadro
+            patch_ok = (getattr(eff, "supports_patch", False) and
+                        self.prev_codes is not None and not need_bd)
+            if hasattr(eff, "want_glow"):
+                eff.want_glow = need_bd      # glow caro: so recalcula quando vai ser usado
+            if hasattr(eff, "want_batches"):
+                eff.want_batches = not patch_ok
+            wake = self.trail.W if wake_on else None
+            t1 = time.perf_counter()
+            frames = eff.frame(now - self.t0, dt_sim, wake)
+            t2 = time.perf_counter()
+            if need_bd:
+                self.build_backdrop(now)
+
+            changed = None
+            if patch_ok:
+                changed = eff.codes != self.prev_codes
+                frac = float(changed.mean())
+                if frac > 0.35:              # mudou muito: refazer tudo sai mais barato
+                    patch_ok = False
+                    frames = eff.batches(*np.nonzero(eff.codes))
+                else:
+                    self.st["chg"] += frac
+            t3 = time.perf_counter()
+            if patch_ok:
+                if changed.any():
+                    self.patch_cache(eff, changed)
+                self.st["patch"] += 1
+            else:
+                c = cairo.Context(self.cache)
+                c.set_operator(cairo.OPERATOR_SOURCE)
+                c.set_source_surface(self.backdrop, 0, 0)
+                c.paint()
+                c.set_operator(cairo.OPERATOR_OVER)
+                setup_font(c)
+                for key, glyphs in frames.items():
+                    c.set_source_rgba(*key)
+                    c.show_glyphs(glyphs)
+            if getattr(eff, "codes", None) is not None:
+                self.prev_codes = eff.codes
+            t4 = time.perf_counter()
+            cost = t4 - t0
+            self.sim_cost = cost if self.sim_cost == 0.0 else 0.8 * self.sim_cost + 0.2 * cost
+            self.st["sims"] += 1
+            self.st["sim"] += cost
+            self.st["fx"] += t2 - t1
+            self.st["gl"] += t4 - t3
+
+        def on_draw(self, widget, ctx):
+            t0 = time.perf_counter()
+            w, h = widget.get_allocated_width(), widget.get_allocated_height()
+            sf = widget.get_scale_factor()
+            if (w, h, sf) != self.size:
+                self.size = (w, h, sf)
+                cols = max(1, int(w / metrics.cell_w))
+                rows = max(1, int(h / metrics.cell_h))
+                self.effect = make_effect(args, cols, rows, metrics, w, h)
+                self.trail = Trail(cols, rows, metrics, args) if pointer else None
+                self.cache = cairo.ImageSurface(cairo.FORMAT_RGB24, int(w * sf), int(h * sf))
+                self.cache.set_device_scale(sf, sf)
+                self.backdrop = cairo.ImageSurface(cairo.FORMAT_RGB24, int(w * sf), int(h * sf))
+                self.backdrop.set_device_scale(sf, sf)
+                self.prev_codes = None
+                self.dirty = True
+
+            now = time.monotonic()
+            eff = self.effect
+            if self.dirty or ((not eff.static) and now - self.last_sim >= self.sim_gap()):
+                dt_sim = min(0.25, now - self.last_sim) if self.last_sim else 1.0 / 30
+                self.render_cache(now, dt_sim)
+                self.last_sim = now
+                self.dirty = False
+
+            # 1) camada de fundo pronta: so uma copia
+            ctx.set_operator(cairo.OPERATOR_SOURCE)
+            ctx.set_source_surface(self.cache, 0, 0)
+            ctx.paint()
+            ctx.set_operator(cairo.OPERATOR_OVER)
+
+            # 2) rastro do cursor: redesenhado a cada quadro
+            tr = self.trail
+            if tr is not None and tr.alive:
+                setup_font(ctx)
+                rects, batches = tr.render()
+                if rects:
+                    grgb = self.glow_rgb
+                    bg = args.bg_rgb
+                    for x, y, rw, rh, r, c in rects:
+                        if grgb is not None:
+                            col = grgb[r, c]
+                            ctx.set_source_rgb(float(col[0]), float(col[1]), float(col[2]))
+                        else:
+                            ctx.set_source_rgb(*bg)
+                        ctx.rectangle(x, y, rw, rh)
+                        ctx.fill()
+                    for key, glyphs in batches.items():
+                        ctx.set_source_rgba(*key)
+                        ctx.show_glyphs(glyphs)
+
+            self.st["draws"] += 1
+            self.st["draw"] += time.perf_counter() - t0
+            if now - self.st["t"] >= 1.0:
+                st = self.st
+                el = now - st["t"]
+                ns = max(1, st["sims"])
+                perf_sample(self, "CPU / Cairo", st["draws"] / el, st["draw"] / max(1, st["draws"]) * 1000, w, h)
+                if args.stats: print(f"[stats {w}x{h}] quadros={st['draws'] / el:.0f}/s "
+                      f"draw={st['draw'] / max(1, st['draws']) * 1000:.1f}ms | "
+                      f"fundo {st['sims'] / el:.0f}/s: total={st['sim'] / ns * 1000:.1f}ms "
+                      f"(efeito={st['fx'] / ns * 1000:.1f} glifos={st['gl'] / ns * 1000:.1f}) "
+                      f"por-diferenca={st['patch'] * 100 // ns}% mudou={st['chg'] / max(1, st['patch']) * 100:.1f}% | "
+                      f"glow {st['bds'] / el:.1f}/s: {st['bd'] / max(1, st['bds']) * 1000:.1f}ms",
+                      file=sys.stderr)
+                st.update(draws=0, draw=0.0, sims=0, sim=0.0, fx=0.0, gl=0.0,
+                          bd=0.0, bds=0, patch=0, chg=0.0, t=now)
+            return False
+
+    walls = []
+    for i in range(display.get_n_monitors()):
+        mon = display.get_monitor(i)
+        if args.monitor_layout == "primary":
+            if mon != (display.get_primary_monitor() or display.get_monitor(0)):
+                continue
+        elif args.monitor is not None and args.monitor_layout != "extended" and i != args.monitor:
+            continue
+        wall = Wall(mon, mon.get_geometry())
+        wall.show_all()
+        walls.append(wall)
+    if not walls:
+        raise SystemExit("nenhum monitor encontrado (confira --monitor)")
+
+    def apply_live_cpu(new):
+        nonlocal metrics
+        apply_to_args(args, new)
+        metrics = make_cairo_metrics(args.font, args.font_size)
+        for w in walls:
+            w.size = None                       # recria o efeito com as opcoes novas
+            w.dirty = True
+
+    start_live_watch(GLib, False, apply_live_cpu)
+
+    try:
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, Gtk.main_quit)
+    except (ValueError, ImportError, AttributeError):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, Gtk.main_quit)
+
+    mode = ("layer-shell (Wayland)" if layer else
+            ("fallback Wayland (sem layer-shell)" if display_is_wayland(display) else "janela DESKTOP (X11)"))
+    ptr = pointer.name if pointer else "desligado"
+    print(f"asciiwall: efeito={args.effect} modo={mode} mouse={ptr} "
+          f"monitores={len(walls)} cursor={args.fps:.0f}fps fundo={sim_fps:.0f}fps",
+          file=sys.stderr)
+    if isinstance(pointer, EventsPointer):
+        print("aviso: neste compositor o trail so reage com o mouse sobre o "
+              "wallpaper (area de trabalho visivel).", file=sys.stderr)
+    GLib.timeout_add(1000, perf_publish)
+    Gtk.main()
+
+
+# ==========================================================================
+# MODO GPU (OpenGL): 15 fundos do site, cursores, conjuntos de caracteres, paletas
+# ==========================================================================
+import ctypes as C
+import unicodedata
+from ctypes import byref, c_float, c_int, c_uint, c_void_p, c_char_p, POINTER
+
+from ctypes import c_ubyte
+
+GL_SIGS = {
+    "glCreateShader": (c_uint, [c_uint]),
+    "glShaderSource": (None, [c_uint, c_int, POINTER(c_char_p), POINTER(c_int)]),
+    "glCompileShader": (None, [c_uint]),
+    "glGetShaderiv": (None, [c_uint, c_uint, POINTER(c_int)]),
+    "glGetShaderInfoLog": (None, [c_uint, c_int, POINTER(c_int), c_char_p]),
+    "glDeleteShader": (None, [c_uint]),
+    "glCreateProgram": (c_uint, []),
+    "glAttachShader": (None, [c_uint, c_uint]),
+    "glLinkProgram": (None, [c_uint]),
+    "glGetProgramiv": (None, [c_uint, c_uint, POINTER(c_int)]),
+    "glGetProgramInfoLog": (None, [c_uint, c_int, POINTER(c_int), c_char_p]),
+    "glUseProgram": (None, [c_uint]),
+    "glDeleteProgram": (None, [c_uint]),
+    "glGetUniformLocation": (c_int, [c_uint, c_char_p]),
+    "glUniform1i": (None, [c_int, c_int]),
+    "glUniform1f": (None, [c_int, c_float]),
+    "glUniform2f": (None, [c_int, c_float, c_float]),
+    "glUniform3f": (None, [c_int, c_float, c_float, c_float]),
+    "glUniform4f": (None, [c_int, c_float, c_float, c_float, c_float]),
+    "glUniform4fv": (None, [c_int, c_int, POINTER(c_float)]),
+    "glGenVertexArrays": (None, [c_int, POINTER(c_uint)]),
+    "glBindVertexArray": (None, [c_uint]),
+    "glDeleteVertexArrays": (None, [c_int, POINTER(c_uint)]),
+    "glDrawArrays": (None, [c_uint, c_int, c_int]),
+    "glGenTextures": (None, [c_int, POINTER(c_uint)]),
+    "glBindTexture": (None, [c_uint, c_uint]),
+    "glDeleteTextures": (None, [c_int, POINTER(c_uint)]),
+    "glTexImage2D": (None, [c_uint, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, c_void_p]),
+    "glTexParameteri": (None, [c_uint, c_uint, c_int]),
+    "glActiveTexture": (None, [c_uint]),
+    "glPixelStorei": (None, [c_uint, c_int]),
+    "glGenFramebuffers": (None, [c_int, POINTER(c_uint)]),
+    "glBindFramebuffer": (None, [c_uint, c_uint]),
+    "glDeleteFramebuffers": (None, [c_int, POINTER(c_uint)]),
+    "glFramebufferTexture2D": (None, [c_uint, c_uint, c_uint, c_uint, c_int]),
+    "glCheckFramebufferStatus": (c_uint, [c_uint]),
+    "glViewport": (None, [c_int, c_int, c_int, c_int]),
+    "glClearColor": (None, [c_float, c_float, c_float, c_float]),
+    "glClear": (None, [c_uint]),
+    "glGetIntegerv": (None, [c_uint, POINTER(c_int)]),
+    "glEnable": (None, [c_uint]),
+    "glDisable": (None, [c_uint]),
+    "glGetError": (c_uint, []),
+    "glReadPixels": (None, [c_int, c_int, c_int, c_int, c_uint, c_uint, c_void_p]),
+    "glGetString": (c_char_p, [c_uint]),
+}
+
+GL_VERTEX_SHADER, GL_FRAGMENT_SHADER = 0x8B31, 0x8B30
+GL_COMPILE_STATUS, GL_LINK_STATUS, GL_INFO_LOG_LENGTH = 0x8B81, 0x8B82, 0x8B84
+GL_TEXTURE_2D, GL_TEXTURE0, GL_TEXTURE1, GL_TEXTURE2 = 0x0DE1, 0x84C0, 0x84C1, 0x84C2
+GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER = 0x2801, 0x2800
+GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T = 0x2802, 0x2803
+GL_NEAREST, GL_LINEAR, GL_CLAMP_TO_EDGE = 0x2600, 0x2601, 0x812F
+GL_RGBA8, GL_RGBA, GL_R8, GL_RED, GL_UNSIGNED_BYTE = 0x8058, 0x1908, 0x8229, 0x1903, 0x1401
+GL_UNPACK_ALIGNMENT = 0x0CF5
+GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_COMPLETE = 0x8D40, 0x8CE0, 0x8CD5
+GL_FRAMEBUFFER_BINDING = 0x8CA6
+GL_TRIANGLES, GL_COLOR_BUFFER_BIT = 0x0004, 0x4000
+GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE = 0x0BE2, 0x0B71, 0x0C11, 0x0B44
+GL_VERSION, GL_RENDERER = 0x1F02, 0x1F01
+
+
+class GL:
+    """Carrega funcoes via eglGetProcAddress / glXGetProcAddress (contexto atual)."""
+
+    def __init__(self):
+        self._fn = {}
+        self._getproc = []
+        for lib, sym in (("libEGL.so.1", "eglGetProcAddress"), ("libGL.so.1", "glXGetProcAddressARB"),
+                         ("libGL.so.1", "glXGetProcAddress")):
+            try:
+                f = getattr(C.CDLL(lib), sym)
+                f.restype, f.argtypes = c_void_p, [c_char_p]
+                self._getproc.append(f)
+            except (OSError, AttributeError):
+                pass
+        self._libs = []
+        for lib in ("libGLESv2.so.2", "libGL.so.1"):
+            try:
+                self._libs.append(C.CDLL(lib))
+            except OSError:
+                pass
+        if not self._getproc and not self._libs:
+            raise RuntimeError("nenhuma biblioteca OpenGL encontrada (libEGL/libGL)")
+
+    def _load(self, name):
+        ret, args = GL_SIGS[name]
+        addr = None
+        for gp in self._getproc:
+            addr = gp(name.encode())
+            if addr:
+                break
+        if addr:
+            fn = C.CFUNCTYPE(ret, *args)(addr)
+        else:
+            fn = None
+            for lib in self._libs:
+                try:
+                    fn = getattr(lib, name)
+                    fn.restype, fn.argtypes = ret, args
+                    break
+                except AttributeError:
+                    continue
+            if fn is None:
+                raise RuntimeError(f"funcao OpenGL indisponivel: {name}")
+        return fn
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        fn = self._fn.get(name)
+        if fn is None:
+            fn = self._fn[name] = self._load(name)
+        return fn
+
+    # ---- helpers ----
+    def compile_program(self, vs_src, fs_src):
+        def sh(kind, src):
+            shader = self.glCreateShader(kind)
+            try:
+                buf = C.c_char_p(src.encode())
+                self.glShaderSource(shader, 1, byref(buf), None)
+                self.glCompileShader(shader)
+                ok = c_int(0)
+                self.glGetShaderiv(shader, GL_COMPILE_STATUS, byref(ok))
+                if not ok.value:
+                    n = c_int(0)
+                    self.glGetShaderiv(shader, GL_INFO_LOG_LENGTH, byref(n))
+                    log = C.create_string_buffer(max(1, n.value))
+                    self.glGetShaderInfoLog(shader, n.value, None, log)
+                    raise RuntimeError("erro de shader:\n" + log.value.decode(errors="replace"))
+                return shader
+            except Exception:
+                if shader:
+                    self.glDeleteShader(shader)
+                raise
+
+        vertex = fragment = program = 0
+        try:
+            vertex = sh(GL_VERTEX_SHADER, vs_src)
+            fragment = sh(GL_FRAGMENT_SHADER, fs_src)
+            program = self.glCreateProgram()
+            self.glAttachShader(program, vertex)
+            self.glAttachShader(program, fragment)
+            self.glLinkProgram(program)
+            ok = c_int(0)
+            self.glGetProgramiv(program, GL_LINK_STATUS, byref(ok))
+            if not ok.value:
+                log = C.create_string_buffer(4096)
+                self.glGetProgramInfoLog(program, 4096, None, log)
+                raise RuntimeError("erro de link:\n" + log.value.decode(errors="replace"))
+            return program
+        except Exception:
+            if program:
+                self.glDeleteProgram(program)
+            raise
+        finally:
+            if vertex:
+                self.glDeleteShader(vertex)
+            if fragment:
+                self.glDeleteShader(fragment)
+
+
+
+# --------------------------------------------------------------------------
+# Conjuntos de caracteres (do mais vazio ao mais denso) - os do site
+# --------------------------------------------------------------------------
+BOURKE70 = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
+CHARSETS = {
+    "standard": " .:-=+*#%@",
+    "asciify": " .:-=+YCIFSA#@",
+    "minimal": " .:+",
+    "detailed": " .,:;-~=+*xX#%@",
+    "letters": " .liLTYCFSAWM",
+    "technical": " ._:;+/>=]{}*$",
+    "dense": " .'`,:;il!I><~+_-?]}1)|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"[::4] + "@",
+    "geometry": " ·◈▣█",
+    "blocks": " ░▒▓█",
+    "bullets": " ·•●",
+    "binary": " 01",
+    "code": " .;/{}",
+    "fish": " .;<>{(S@",
+    "kanji": " 一中間霧",
+    "matrix": " ･ﾊﾐﾋｰ75ﾎ",
+    "katakana": " ･ｲﾂﾎ",
+    "stars": " ·☆✷✺",
+    "circuit": " ╶─╪╬",
+    "math": " ·≈∑∏",
+    "bars": " ▁▃▆█",
+    "quadrants": " ▗▚▙█",
+    "numbers": " 7260",
+    "terminal": " .=o@",
+    "braille": " ⠁⠇⣧⣿",
+    "levels70": BOURKE70,
+}
+LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def resolve_charset(value):
+    """Nome de conjunto pronto ou texto livre (do mais vazio ao mais denso)."""
+    if value is None:
+        return CHARSETS["standard"]
+    if value in CHARSETS:
+        return CHARSETS[value]
+    return value if value.startswith(" ") else " " + value
+
+
+PALETTES = {  # (tinta, destaque, fundo)
+    "violet": ("#8b7df0", "#d6d0ff", "#0b0b0a"),
+    "graphite": ("#a9a9a0", "#f2f2ea", "#0b0b0a"),
+    "ember": ("#ff8a4c", "#ffd9bd", "#0d0806"),
+    "forest": ("#6fcf86", "#d9ffe0", "#060a07"),
+    "ocean": ("#52c0ff", "#d6f2ff", "#050a0e"),
+    "rose": ("#ff7aa8", "#ffd6e5", "#0d0709"),
+    "amber": ("#ffc247", "#fff0c9", "#0c0904"),
+    "mono": ("#d8d8d8", "#ffffff", "#000000"),
+    "paper": ("#2b2b2b", "#000000", "#efeee8"),
+    "crimson": ("#ef4444", "#ffc1c1", "#100507"),
+    "mint": ("#45e0c5", "#d1fff4", "#04100e"),
+    "lavender": ("#c69af4", "#f4e3ff", "#10091a"),
+}
+
+PRESETS = ["fluid", "swell", "drift", "halo", "caustics", "contour", "ripple", "mesh",
+           "interference", "constellation", "cascade", "estuary", "capillary", "shockwave",
+           "aurora", "topographic", "ribbon", "zine", "field"]
+# preset com resposta propria do cursor (cursor "auto")
+OWN_CURSOR = {"ripple", "estuary", "capillary", "shockwave"}
+CURSOR_MODES = {"off": 0, "trail": 1, "fluid": 2, "lantern": 3, "own": 4}
+
+# --------------------------------------------------------------------------
+# Shaders
+# --------------------------------------------------------------------------
+VS = """
+out vec2 vUv;
+void main(){
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+
+FIELD_FS = r"""
+uniform vec2  uGrid;
+uniform vec4 uView;
+uniform float uAspect;
+uniform float uTime;
+uniform float uQuiet;
+uniform float uBpm;         // sincronizacao ritmica manual; 0 = desligada
+uniform int   uCursor;       // 0 off, 1 trail, 2 fluid, 3 lantern, 4 own
+uniform vec4  uTrail[24];    // x, y (espaco q), idade (s), valido
+uniform vec3  uPtr;          // x, y (espaco q), ativo
+uniform float uRadius;       // raio do cursor (espaco q)
+uniform float uFade;         // decaimento por segundo
+uniform sampler2D uWord;
+in vec2 vUv;
+out vec4 oColor;
+
+float hash11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float hash21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec2  hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p){
+  float s = 0.0, a = 0.5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 4; i++){ s += a * vnoise(p); p = m * p; a *= 0.5; }
+  return s / 0.9375;
+}
+
+// Pulso curto no inicio de cada batida. Nao captura audio: usa apenas --bpm.
+float beatPulse(float t){
+  if (uBpm <= 0.0) return 0.0;
+  float phase = fract(t * uBpm / 60.0);
+  return exp(-phase * 9.0);
+}
+
+// Matriz Bayer ordenada 8x8 (64 niveis), indexada por celula.
+float bayer8(vec2 cell){
+  vec2 p = mod(floor(cell), 8.0);
+  float rank = 0.0;
+  float place = 16.0;
+  for (int i = 0; i < 3; i++){
+    vec2 bit = mod(floor(p / exp2(float(i))), 2.0);
+    float v;
+    if (bit.y < 0.5) v = bit.x < 0.5 ? 0.0 : 2.0;
+    else              v = bit.x < 0.5 ? 3.0 : 1.0;
+    rank += v * place;
+    place *= 0.25;
+  }
+  return (rank + 0.5) / 64.0;
+}
+
+// rastro do cursor: 1 no cursor, some com a idade e a distancia
+float wakeAt(vec2 q){
+  float m = 0.0;
+  for (int i = 0; i < 24; i++){
+    vec4 p = uTrail[i];
+    if (p.w < 0.5) continue;
+    float d = length(q - p.xy);
+    float a = exp(-p.z * uFade);
+    float f = 1.0 - smoothstep(0.0, uRadius, d);
+    m = max(m, a * f * f);
+  }
+  return m;
+}
+vec2 wakeGrad(vec2 q){
+  float e = 1.5 / uGrid.y;
+  return vec2(wakeAt(q + vec2(e, 0.0)) - wakeAt(q - vec2(e, 0.0)),
+              wakeAt(q + vec2(0.0, e)) - wakeAt(q - vec2(0.0, e))) / (2.0 * e);
+}
+
+// Fluid: bounded, smooth radial waves; no brightness injection.
+vec2 fluidWarp(vec2 q){
+  float r = max(uRadius, 4.0 / uGrid.y);
+  vec2 sum = vec2(0.0);
+  float weights = 0.0;
+  for (int i = 0; i < 24; i++){
+    vec4 p = uTrail[i];
+    if (p.w < 0.5) continue;
+    vec2 delta = q - p.xy;
+    float d = length(delta);
+    float x = d / r;
+    float age = p.z;
+    float envelope = exp(-age * uFade) * (1.0 - smoothstep(0.0, 1.0, x));
+    float wave = sin(6.2831853 * (x - age * 1.25));
+    sum += delta / max(d, r * 0.25) * wave * envelope;
+    weights += envelope;
+  }
+  return sum / max(1.0, weights) * min(r * 0.16, 0.012);
+}
+
+// ---------------------------------------------------------------- cenas
+void sceneFluid(vec2 q, float t, out float T, out float A){
+  vec2 w = q * 2.4;
+  for (int i = 0; i < 4; i++){
+    float fi = float(i);
+    w += 0.55 * vec2(sin(w.y * 1.25 + t * 0.33 + fi * 1.7), sin(w.x * 1.05 - t * 0.27 + fi * 2.3));
+  }
+  float f = 0.5 + 0.5 * sin(w.x * 1.5 + w.y * 1.0 + t * 0.2);
+  float g = 0.5 + 0.5 * sin(w.y * 2.2 - w.x * 0.7 - t * 0.15);
+  float v = f * 0.7 + g * 0.3;
+  T = smoothstep(0.30, 0.95, v);
+  A = smoothstep(0.85, 1.0, v);
+}
+
+void sceneSwell(vec2 q, float t, out float T, out float A){
+  float a = sin(q.x * 8.0 + t * 0.55 + 1.8 * sin(q.y * 4.5 - t * 0.35));
+  float b = sin(q.y * 6.0 - t * 0.42 + 1.6 * sin(q.x * 3.5 + t * 0.28));
+  float w = clamp(0.5 + 0.25 * (a + b), 0.0, 1.0);
+  T = pow(w, 1.8);
+  A = smoothstep(0.9, 1.0, w);
+}
+
+void sceneDrift(vec2 q, float t, out float T, out float A){
+  float n = fbm(q * 1.8 + vec2(t * 0.05, -t * 0.03) + 2.5 * fbm(q * 0.9 - t * 0.02));
+  T = smoothstep(0.40, 0.78, n);
+  A = smoothstep(0.72, 0.92, n);
+}
+
+void sceneHalo(vec2 q, float t, out float T, out float A){
+  float r = length(q);
+  float ang = atan(q.y, q.x);
+  float R = 0.30 + 0.025 * sin(t * 0.6) + 0.02 * sin(ang * 3.0 + t * 0.4) + 0.015 * sin(ang * 5.0 - t * 0.7);
+  float d = (r - R) / 0.075;
+  float n = fbm(vec2(ang * 1.6 + t * 0.15, r * 7.0 - t * 0.25));
+  T = exp(-d * d) * (0.55 + 0.55 * n);
+  float d2 = (r - R - 0.22) / 0.16;
+  T += 0.16 * exp(-d2 * d2) * n;
+  T *= smoothstep(0.10, 0.20, r);
+  T = clamp(T, 0.0, 1.0);
+  A = smoothstep(0.8, 1.0, T);
+}
+
+float causticFn(vec2 uv, float t){
+  const float TAU = 6.28318530718;
+  vec2 p = mod(uv * TAU, TAU) - 250.0;
+  vec2 i = p;
+  float c = 1.0;
+  float inten = 0.005;
+  for (int n = 0; n < 5; n++){
+    float tt = t * (1.0 - (3.5 / float(n + 1)));
+    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+    float sx = max(abs(sin(i.x + tt)), 0.025) / inten;
+    float cy = max(abs(cos(i.y + tt)), 0.025) / inten;
+    float denom = max(length(vec2(p.x / sx, p.y / cy)), 1e-4);
+    c += 1.0 / denom;
+  }
+  c /= 5.0;
+  c = 1.17 - pow(c, 1.4);
+  return pow(abs(c), 8.0);
+}
+void sceneCaustics(vec2 q, float t, out float T, out float A){
+  float c = causticFn(q * 0.9 + 0.5, t * 0.5 + 23.0);
+  T = clamp(c * 2.1, 0.0, 1.0);
+  A = smoothstep(0.7, 1.0, T);
+}
+
+float terrain(vec2 p, float t){
+  float f = fbm(p * 1.7 + vec2(t * 0.035, t * 0.02)) * 2.0;
+  if (uCursor == 1 || uCursor == 2) f += 0.55 * wakeAt(p);   // o cursor levanta o terreno
+  return f;
+}
+void sceneContour(vec2 q, float t, out float T, out float A){
+  float e = 1.0 / uGrid.y;
+  float f = terrain(q, t);
+  float gx = (terrain(q + vec2(e, 0.0), t) - terrain(q - vec2(e, 0.0), t)) / (2.0 * e);
+  float gy = (terrain(q + vec2(0.0, e), t) - terrain(q - vec2(0.0, e), t)) / (2.0 * e);
+  float g = max(length(vec2(gx, gy)), 1e-3);
+  float s = 0.20;
+  float lv = floor(f / s + 0.5);
+  float dist = abs(f - lv * s) / g;
+  float I = clamp(1.0 - dist / (1.7 * e), 0.0, 1.0);
+  bool idx = mod(lv, 5.0) < 0.5;
+  T = I * (idx ? 1.0 : 0.62);
+  A = idx ? I : 0.0;
+}
+
+void sceneRipple(vec2 q, float t, out float T, out float A){
+  float v = 0.0;
+  for (int i = 0; i < 6; i++){
+    float fi = float(i);
+    float P = 4.5 + hash11(fi * 3.1) * 3.0;
+    float l = t / P + hash11(fi * 7.7);
+    float k = floor(l);
+    float age = fract(l) * P;
+    vec2 c = (vec2(hash21(vec2(fi, k)), hash21(vec2(k, fi + 9.0))) - 0.5) * vec2(uAspect * 0.9, 0.9);
+    float d = length(q - c);
+    float r = age * 0.17;
+    float a1 = (d - r) / 0.022, a2 = (d - r * 0.62) / 0.022;
+    v += 1.5 * (exp(-a1 * a1) + 0.55 * exp(-a2 * a2)) * exp(-age * 0.45);
+  }
+  if (uCursor == 4){                                   // o ponteiro solta as proprias gotas
+    for (int i = 0; i < 24; i++){
+      vec4 p = uTrail[i];
+      if (p.w < 0.5) continue;
+      float a = (length(q - p.xy) - p.z * 0.2) / 0.02;
+      v += 0.30 * exp(-a * a) * exp(-p.z * 1.3);
+    }
+  }
+  T = clamp(v, 0.0, 1.0);
+  A = smoothstep(0.7, 1.0, T);
+}
+
+void sceneMesh(vec2 q, float t, out float T, out float A){
+  vec2 c0 = vec2(0.30 * uAspect * sin(t * 0.31), 0.30 * cos(t * 0.27));
+  vec2 c1 = vec2(0.28 * uAspect * cos(t * 0.23 + 1.0), 0.28 * sin(t * 0.29 + 2.0));
+  vec2 c2 = vec2(0.25 * uAspect * sin(t * 0.19 + 3.0), 0.32 * cos(t * 0.21 + 0.5));
+  vec2 c3 = vec2(0.33 * uAspect * cos(t * 0.17 + 4.0), 0.22 * sin(t * 0.25 + 1.3));
+  float v = 0.80 / (1.0 + pow(length(q - c0) / 0.26, 2.0))
+          + 0.80 / (1.0 + pow(length(q - c1) / 0.30, 2.0))
+          + 0.80 / (1.0 + pow(length(q - c2) / 0.24, 2.0))
+          + 0.80 / (1.0 + pow(length(q - c3) / 0.32, 2.0));
+  T = smoothstep(0.02, 1.15, v) * 0.95;
+  A = smoothstep(0.85, 1.2, v);
+}
+
+void sceneInterference(vec2 q, float t, out float T, out float A){
+  vec2 c1 = 0.22 * vec2(cos(t * 0.21), sin(t * 0.27)) - vec2(0.12, 0.0);
+  vec2 c2 = 0.22 * vec2(cos(t * 0.25 + 2.0), sin(t * 0.19 + 1.0)) + vec2(0.12, 0.0);
+  float v = 0.5 * (sin(length(q - c1) * 70.0) + sin(length(q - c2) * 70.0));
+  T = smoothstep(0.05, 1.0, v);
+  A = smoothstep(0.85, 1.0, v);
+}
+
+void sceneConstellation(vec2 q, float t, out float T, out float A){
+  const int N = 12;
+  vec2 P[N];
+  for (int i = 0; i < N; i++){
+    float fi = float(i);
+    P[i] = vec2(sin(t * (0.07 + 0.05 * hash11(fi)) + fi * 2.1) * uAspect * 0.40,
+                sin(t * (0.06 + 0.05 * hash11(fi + 5.0)) + fi * 3.3 + 1.0) * 0.38);
+  }
+  float v = 0.0;
+  for (int i = 0; i < N; i++){
+    float d = length(q - P[i]);
+    v = max(v, exp(-pow(d / 0.016, 2.0)));
+    v += 0.35 * exp(-d * d / 0.005);
+  }
+  float A0 = 0.0;
+  for (int i = 0; i < N; i++){
+    for (int j = i + 1; j < N; j++){
+      vec2 a = P[i], b = P[j];
+      float L = length(b - a);
+      if (L < 0.46){
+        vec2 pa = q - a, ba = b - a;
+        float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+        float sd = length(pa - ba * h);
+        float line = (1.0 - smoothstep(0.0, 0.022, sd)) * (1.0 - L / 0.46);
+        v = max(v, line * 0.95);
+      }
+    }
+  }
+  T = clamp(v, 0.0, 1.0);
+  A = smoothstep(0.85, 1.0, T);
+}
+
+void sceneCascade(vec2 q, vec2 cell, float t, out float T, out float A){
+  T = 0.0; A = 0.0;
+  float rows = uGrid.y;
+  for (int l = 0; l < 3; l++){
+    float fl = float(l);
+    float col = floor(cell.x / (1.0 + (2.0 - fl) * 0.7));
+    float h = hash21(vec2(col, fl * 13.0 + 1.0));
+    if (h < 0.45) continue;
+    float sp = mix(3.0, 9.0, hash21(vec2(col + 17.0, fl))) * (0.55 + 0.45 * fl);
+    float len = rows * mix(0.18, 0.45, hash21(vec2(col, fl + 31.0)));
+    float period = rows * 1.7;
+    float pos = mod(t * sp + hash21(vec2(col, fl + 5.0)) * period - cell.y, period);
+    if (pos < len){
+      float k = 1.0 - pos / len;
+      T = max(T, pow(k, 1.6) * (0.45 + 0.275 * fl));
+      if (pos < 1.0) A = max(A, 0.6 + 0.2 * fl);
+    }
+  }
+}
+
+void sceneEstuary(vec2 q, float t, out float T, out float A){
+  vec2 qq = q;
+  float W = 0.0;
+  if (uCursor == 4){ qq += wakeGrad(q) * 0.07; W = wakeAt(q); }
+  vec2 w = qq * vec2(1.1, 1.5) + vec2(t * 0.04, t * 0.015);
+  vec2 warp = vec2(fbm(w + vec2(3.1, t * 0.06)), fbm(w + vec2(7.7, -t * 0.05))) - 0.5;
+  float n = fbm(w * 1.6 + warp * 2.8);
+  T = pow(smoothstep(0.30, 0.82, n), 1.5) * 0.75;
+  T += W * 0.85 * smoothstep(0.20, 0.8, n + 0.3);
+  T = clamp(T, 0.0, 1.0);
+  A = W;
+}
+
+float veinField(vec2 p, float t){
+  vec2 g = p * 5.0;
+  vec2 ip = floor(g), fp = fract(g);
+  float F1 = 8.0, F2 = 8.0;
+  for (int y = -1; y <= 1; y++){
+    for (int x = -1; x <= 1; x++){
+      vec2 o = vec2(float(x), float(y));
+      vec2 r = hash22(ip + o);
+      r = 0.5 + 0.45 * sin(t * 0.25 + 6.2831 * r);
+      vec2 d = o + r - fp;
+      float dd = dot(d, d);
+      if (dd < F1){ F2 = F1; F1 = dd; } else if (dd < F2){ F2 = dd; }
+    }
+  }
+  return 1.0 - smoothstep(0.0, 0.10, sqrt(F2) - sqrt(F1));
+}
+void sceneCapillary(vec2 q, float t, out float T, out float A){
+  float vein = veinField(q, t);
+  float lit = 0.0;
+  if (uCursor == 4){
+    for (int i = 0; i < 24; i++){
+      vec4 p = uTrail[i];
+      if (p.w < 0.5) continue;
+      float r = 0.07 + p.z * 0.30;
+      float d = length(q - p.xy);
+      lit = max(lit, exp(-p.z * 1.1) * (1.0 - smoothstep(r - 0.03, r + 0.10, d)));
+    }
+  }
+  for (int i = 0; i < 2; i++){                                    // pulsos que correm pelas veias
+    float fi = float(i);
+    float P = 6.5 + 2.5 * hash11(fi + 2.0);
+    float l = t / P + fi * 0.5;
+    float k = floor(l), age = fract(l) * P;
+    vec2 c = (vec2(hash21(vec2(k, fi)), hash21(vec2(fi + 3.0, k))) - 0.5) * vec2(uAspect * 0.8, 0.8);
+    float r = 0.05 + age * 0.22;
+    float d = length(q - c);
+    lit = max(lit, exp(-age * 0.7) * exp(-pow((d - r) / 0.07, 2.0)));
+  }
+  T = clamp(vein * (0.24 + 0.95 * lit), 0.0, 1.0);
+  A = vein * lit;
+}
+
+void sceneShockwave(vec2 q, float t, out float T, out float A){
+  float g = 0.55 + 0.45 * sin(t * 0.5 + q.y * 2.5 + 1.5 * sin(t * 0.23));
+  vec2 s = vec2(q.x * 1.6 - t * 0.22 * g, q.y * 17.0);
+  s.y += 2.5 * vnoise(vec2(q.x * 1.2 - t * 0.06, q.y * 1.6));
+  float n = fbm(s);
+  float streak = smoothstep(0.50, 0.78, n);
+  T = streak * (0.30 + 0.55 * g);
+  for (int i = 0; i < 2; i++){                                    // frente que se abre, afrouxa e some
+    float fi = float(i);
+    float P = 7.0 + 3.0 * hash11(fi + 1.0);
+    float l = t / P + fi * 0.5;
+    float k = floor(l), age = fract(l) * P;
+    vec2 c = (vec2(hash21(vec2(k, fi)), hash21(vec2(fi + 4.0, k))) - 0.5) * vec2(uAspect * 0.8, 0.8);
+    vec2 dv = q - c;
+    float d = length(dv);
+    float ang = atan(dv.y, dv.x);
+    float R = 0.55 * (1.0 - exp(-age * 0.9));
+    float wob = 0.02 * sin(ang * 7.0 + age * 2.0) + 0.015 * sin(ang * 13.0 - age * 3.0) * streak;
+    float b = (d + wob - R) / 0.03;
+    T += exp(-b * b) * exp(-age * 0.45) * (0.45 + 0.5 * streak);
+  }
+  if (uCursor == 4) T += wakeAt(q) * (0.25 + 0.6 * streak);
+  T = clamp(T, 0.0, 1.0);
+  A = smoothstep(0.85, 1.0, T);
+}
+
+
+void sceneAurora(vec2 q, float t, out float T, out float A){
+  // Cortinas boreais: cristas horizontais lentas com dobras verticais animadas.
+  float x = q.x / max(uAspect, 0.001);
+  float ridge = 0.10 + 0.15 * sin(x * 3.1 + t * 0.12)
+              + 0.055 * sin(x * 7.2 - t * 0.10);
+  float y = q.y - ridge;
+  float curtain = exp(-pow(y / 0.34, 2.0));
+  float fold1 = sin(x * 5.0 + t * 0.20 + sin(q.y * 5.0 - t * 0.17) * 1.1);
+  float fold2 = sin(x * 8.4 - t * 0.15 + sin(q.y * 3.2 + t * 0.11) * 0.7);
+  float bands = 0.5 + 0.5 * sin(fold1 * 1.8 + fold2 + q.y * 3.5);
+  float n = fbm(vec2(x * 2.2 + t * 0.025, q.y * 3.8 - t * 0.035));
+  float texture = smoothstep(0.16, 0.92, bands) * (0.58 + 0.62 * n);
+  float lower = smoothstep(-0.48, -0.12, q.y);
+  T = clamp(curtain * texture * lower, 0.0, 1.0);
+  A = smoothstep(0.62, 0.98, T);
+}
+
+// Smooth, low-frequency terrain; avoid high-frequency FBM aliasing on glyph grid.
+float topoHeight(vec2 q, float t){
+  vec2 p = q * 2.0 + vec2(t * 0.025, -t * 0.018);
+  vec2 w = vec2(vnoise(p * 0.85 + vec2(3.1, 1.7)),
+                vnoise(p * 0.85 + vec2(-2.4, 5.2))) - 0.5;
+  p += w * 1.15;
+  return 0.68 * vnoise(p) + 0.24 * vnoise(p * 1.85 + 4.0)
+       + 0.08 * vnoise(p * 3.1 - 2.0);
+}
+void sceneTopographic(vec2 q, vec2 cell, float t, out float T, out float A){
+  float h = topoHeight(q, t);
+  float z = h * 13.0;
+  float nearest = floor(z + 0.5);
+  // Derivative-based width keeps contours connected across adjacent cells.
+  float width = clamp(fwidth(z), 0.045, 0.65);
+  float major = 1.0 - step(0.5, mod(nearest, 4.0));
+  float line = 1.0 - smoothstep(width * 0.30, width * (1.25 + major * 0.35), abs(z - nearest));
+  // Ordered dithering affects the subtle fill only, never contour geometry.
+  float level = floor(clamp(h, 0.0, 1.0) * 63.0 + bayer8(cell)) / 63.0;
+  float fill = 0.09 + 0.30 * level + 0.07 * smoothstep(0.1, 0.9, fract(z));
+  float pulse = beatPulse(t);
+  T = clamp(max(fill, line * (0.78 + 0.20 * major)) + pulse * line * 0.06, 0.0, 1.0);
+  A = line * (0.28 + 0.72 * major);
+}
+
+void sceneRibbon(vec2 q, float t, out float T, out float A){
+  // Dobras fluidas: campo domain-warped com vincos finos como gravura ASCII.
+  float pulse = beatPulse(t);
+  vec2 p = q * vec2(3.0, 3.8);
+  float n1 = fbm(p + vec2(t * 0.055, -t * 0.035));
+  float n2 = fbm(p * 1.65 + vec2(4.7, -2.3) - t * 0.025);
+  float flow = q.y * 5.5 + (n1 - 0.5) * 2.6 + sin(q.x * 4.1 + t * 0.12) * 0.34;
+  flow += (n2 - 0.5) * 0.85;
+  float fold = 0.5 + 0.5 * cos(flow * 5.2);
+  float ribbon = smoothstep(0.15, 0.92, fold) * (0.58 + 0.42 * n2);
+  float crease = 1.0 - smoothstep(0.025, 0.15, abs(fract(flow * 2.6) - 0.5));
+  float etch = 0.5 + 0.5 * sin((p.x + p.y * 0.72) * 24.0 + n1 * 8.0);
+  float engraving = crease * (0.5 + 0.5 * etch);
+  T = clamp(0.08 + ribbon * 0.50 + engraving * 0.48 + pulse * (0.10 + crease * 0.16), 0.0, 1.0);
+  A = clamp(engraving * 0.88 + ribbon * smoothstep(0.68, 0.96, etch) * 0.28 + pulse * crease * 0.20, 0.0, 1.0);
+}
+
+void sceneZine(vec2 q, float t, out float T, out float A){
+  // Halftone editorial a 45 graus, com orbitais que produzem padrao moire.
+  float pulse = beatPulse(t);
+  float cs = 0.70710678, sn = 0.70710678;
+  vec2 r = vec2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
+  float orbitAngle = atan(r.y, r.x);
+  float radius = length(r * vec2(0.82, 1.12));
+  float orbitalWarp = 0.045 * sin(orbitAngle * 5.0 + t * 0.16)
+                    + 0.022 * sin(orbitAngle * 9.0 - t * 0.11);
+  float orbit = 0.5 + 0.5 * cos((radius + orbitalWarp) * 44.0 - pulse * 0.30);
+  float diagA = sin((r.x + r.y) * 62.0 + t * 0.035);
+  float diagB = sin((r.x - r.y) * 62.0 - t * 0.028);
+  float halftone = 0.5 + 0.5 * diagA * diagB;
+  float ink = smoothstep(0.05, 0.82, halftone * 0.78 + orbit * 0.46);
+  float ring = 1.0 - smoothstep(0.02, 0.12, abs(orbit - 0.5));
+  T = clamp(0.08 + ink * 0.66 + ring * 0.18 + pulse * ring * 0.16, 0.0, 1.0);
+  A = clamp(ring * 0.82 + smoothstep(0.75, 0.98, halftone) * orbit * 0.32 + pulse * 0.22, 0.0, 1.0);
+}
+
+void sceneField(vec2 q, vec2 uvTop, float t, out float T, out float A){
+  float flow = fbm(q * 2.2 + vec2(t * 0.08, -t * 0.05));
+  float m = texture(uWord, uvTop).r;
+  T = m * (0.45 + 0.55 * smoothstep(0.25, 0.8, flow)) + (1.0 - m) * 0.10 * smoothstep(0.45, 0.9, flow);
+  A = m * smoothstep(0.7, 0.9, flow);
+}
+
+void main(){
+  // vUv.y cresce para cima; o espaco do campo cresce para baixo (linha 0 = topo)
+  vec2 localUv = vec2(vUv.x, 1.0 - vUv.y);
+  vec2 uv = uView.xy + localUv * uView.zw;
+  vec2 cell = floor(uv * uGrid);
+  vec2 q = (uv - 0.5) * vec2(uAspect, 1.0);
+  float t = uTime;
+  float T = 0.0, A = 0.0;
+
+  float W = 0.0;
+  if (uCursor == 1) W = wakeAt(q);
+  vec2 qs = q;
+  if (uCursor == 2) qs += fluidWarp(q);
+
+#if PRESET == 0
+  sceneFluid(qs, t, T, A);
+#elif PRESET == 1
+  sceneSwell(qs, t, T, A);
+#elif PRESET == 2
+  sceneDrift(qs, t, T, A);
+#elif PRESET == 3
+  sceneHalo(qs, t, T, A);
+#elif PRESET == 4
+  sceneCaustics(qs, t, T, A);
+#elif PRESET == 5
+  sceneContour(qs, t, T, A);
+#elif PRESET == 6
+  sceneRipple(qs, t, T, A);
+#elif PRESET == 7
+  sceneMesh(qs, t, T, A);
+#elif PRESET == 8
+  sceneInterference(qs, t, T, A);
+#elif PRESET == 9
+  sceneConstellation(qs, t, T, A);
+#elif PRESET == 10
+  sceneCascade(qs, cell, t, T, A);
+#elif PRESET == 11
+  sceneEstuary(qs, t, T, A);
+#elif PRESET == 12
+  sceneCapillary(qs, t, T, A);
+#elif PRESET == 13
+  sceneShockwave(qs, t, T, A);
+#elif PRESET == 14
+  sceneAurora(qs, t, T, A);
+#elif PRESET == 15
+  sceneTopographic(qs, cell, t, T, A);
+#elif PRESET == 16
+  sceneRibbon(qs, t, T, A);
+#elif PRESET == 17
+  sceneZine(qs, t, T, A);
+#else
+  sceneField(qs, localUv + (qs - q) / vec2(uAspect, 1.0), t, T, A);
+#endif
+
+  if (uCursor == 1){ T = max(T, W * 0.95); A = max(A, W * 0.85); }
+  if (uCursor == 3){
+    float d = length(q - uPtr.xy) / (uRadius * 2.4);
+    float L = exp(-d * d) * uPtr.z;
+    T = T * (1.0 + 0.25 * L) + 0.10 * L;
+    A = max(A, L * 0.6);
+  }
+  T *= mix(1.0, smoothstep(0.08, 0.40, length(q * vec2(0.75, 1.5))), uQuiet);
+  oColor = vec4(clamp(T, 0.0, 1.0), clamp(A, 0.0, 1.0), 0.0, 1.0);
+}
+"""
+
+DISPLAY_FS = r"""
+uniform sampler2D uField;
+uniform sampler2D uAtlas;
+uniform vec2  uRes;       // pixels do framebuffer
+uniform vec2  uCell;      // pixels por celula
+uniform vec2  uGrid;
+uniform int   uMark;      // 0 caractere, 1 ponto
+uniform int   uTexture;   // 0 degrade, 1 letras
+uniform int   uN;         // niveis do degrade
+uniform int   uNL;        // letras
+uniform vec3  uInk;
+uniform vec3  uAccent;
+uniform vec3  uBg;
+uniform float uOpacity;
+uniform float uGlow;
+in vec2 vUv;
+out vec4 oColor;
+
+float hash21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);          // pixels, topo = 0
+  vec2 gridPx = uGrid * uCell;
+  vec3 col = uBg;
+  if (p.x < gridPx.x && p.y < gridPx.y){
+    ivec2 c = ivec2(floor(p / uCell));
+    vec4 f = texelFetch(uField, ivec2(c.x, int(uGrid.y) - 1 - c.y), 0);
+    float tone = f.r;
+    vec3 ink = mix(uInk, uAccent, f.g);
+    float gt = texture(uField, vec2(p.x / gridPx.x, 1.0 - p.y / gridPx.y)).r;   // tom suavizado -> glow
+    col += ink * pow(gt, 1.6) * uGlow;
+
+    ivec2 cs = ivec2(uCell);
+    ivec2 lp = clamp(ivec2(floor(p - vec2(c) * uCell)), ivec2(0), cs - 1);
+    float cov = 0.0, al = 1.0;
+    if (uMark == 1){
+      vec2 d = (vec2(lp) + 0.5) - 0.5 * uCell;
+      float rad = 0.5 * min(uCell.x, uCell.y) * sqrt(tone) * 0.95;
+      cov = 1.0 - smoothstep(rad - 0.7, rad + 0.7, length(d));
+      if (tone < 0.04) cov = 0.0;
+    } else if (uTexture == 1){
+      int li = int(floor(hash21(vec2(c)) * float(uNL)));
+      li = clamp(li, 0, uNL - 1);
+      cov = texelFetch(uAtlas, ivec2(li * cs.x + lp.x, cs.y + lp.y), 0).r;
+      al = pow(tone, 0.8);
+      if (tone < 0.04) cov = 0.0;
+    } else {
+      int idx = int(floor(tone * float(uN - 1) + 0.5));
+      if (idx > 0) cov = texelFetch(uAtlas, ivec2(idx * cs.x + lp.x, lp.y), 0).r;
+      al = 0.5 + 0.5 * tone;
+    }
+    col = mix(col, ink, clamp(cov * al * uOpacity, 0.0, 1.0));
+  }
+  oColor = vec4(col, 1.0);
+}
+"""
+
+
+def shader_header(es):
+    return ("#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+            if es else "#version 330 core\n")
+
+
+# --------------------------------------------------------------------------
+# Atlas de glifos
+# --------------------------------------------------------------------------
+def is_wide(text):
+    return any(unicodedata.east_asian_width(c) in ("W", "F") for c in text)
+
+
+def build_atlas(ramp, letters, cw, ch, glyph_fn):
+    """Atlas R8: linha 0 = degrade, linha 1 = letras. glyph_fn(char) -> bytes de cw*ch (cobertura 0..255)."""
+    n = max(len(ramp), len(letters))
+    width, height = n * cw, 2 * ch
+    buf = bytearray(width * height)
+    for row, text in enumerate((ramp, letters)):
+        for i, c in enumerate(text):
+            if c == " ":
+                continue
+            g = glyph_fn(c)
+            for y in range(ch):
+                start = (row * ch + y) * width + i * cw
+                buf[start:start + cw] = g[y * cw:(y + 1) * cw]
+    return bytes(buf), width, height
+
+
+# --------------------------------------------------------------------------
+# Renderer
+# --------------------------------------------------------------------------
+def hex_rgb(h):
+    h = h.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+class GLRenderer:
+    def __init__(self, cfg, es=False):
+        """cfg: dict com preset, cursor, charset, mark, texture, ink, accent, bg, glow, opacity,
+        speed, quiet, radius_px, fade, word."""
+        self.cfg = cfg
+        self.es = es
+        self.gl = GL()
+        self.ready = False
+        self.trail_buffer = (c_float * 96)()
+        self.view = None
+        self._locs = {}
+        self.field_prog = self.disp_prog = 0
+        self.atlas_tex = self.word_tex = self.field_tex = 0
+        self.fbo = self.vao = 0
+
+    # ---- util ----
+    def _loc(self, prog, name):
+        key = (prog, name)
+        v = self._locs.get(key)
+        if v is None:
+            v = self._locs[key] = self.gl.glGetUniformLocation(prog, name.encode())
+        return v
+
+    def _tex(self, w, h, fmt_internal, fmt, data, linear):
+        gl = self.gl
+        t = C.c_uint()
+        gl.glGenTextures(1, byref(t))
+        gl.glBindTexture(GL_TEXTURE_2D, t.value)
+        f = GL_LINEAR if linear else GL_NEAREST
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f)
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f)
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+        buf = C.create_string_buffer(data, len(data)) if data is not None else None
+        gl.glTexImage2D(GL_TEXTURE_2D, 0, fmt_internal, w, h, 0, fmt, GL_UNSIGNED_BYTE,
+                        C.cast(buf, C.c_void_p) if buf is not None else None)
+        return t.value
+
+    # ---- setup ----
+    def setup(self, w_px, h_px, cw, ch, glyph_fn, word_fn=None):
+        """w_px/h_px: framebuffer; cw/ch: celula em px (int); glyph_fn: char -> bytes cw*ch;
+        word_fn(cols, rows) -> bytes (R8, topo primeiro) para o preset 'field'."""
+        gl, cfg = self.gl, self.cfg
+        # setup pode ser repetido depois de uma falha parcial; libera ids anteriores.
+        release_renderer(self)
+        self._locs.clear()
+        self.ready = False
+        self.w_px, self.h_px, self.cw, self.ch = w_px, h_px, cw, ch
+        self.cols, self.rows = max(1, w_px // cw), max(1, h_px // ch)
+        hdr = shader_header(self.es)
+        preset = PRESETS.index(cfg["preset"])
+        self.field_prog = gl.compile_program(hdr + VS, hdr + "#define PRESET %d\n" % preset + FIELD_FS)
+        self.disp_prog = gl.compile_program(hdr + VS, hdr + DISPLAY_FS)
+
+        self.ramp = cfg["charset"]
+        self.letters = LETTERS
+        atlas, aw, ah = build_atlas(self.ramp, self.letters, cw, ch, glyph_fn)
+        self.atlas_tex = self._tex(aw, ah, GL_R8, GL_RED, atlas, False)
+
+        word = word_fn(self.cols, self.rows) if (word_fn and cfg["preset"] == "field") else b"\0"
+        ww, wh = (self.cols, self.rows) if word_fn and cfg["preset"] == "field" else (1, 1)
+        self.word_tex = self._tex(ww, wh, GL_R8, GL_RED, word, True)
+
+        self.field_tex = self._tex(self.cols, self.rows, GL_RGBA8, GL_RGBA, None, True)
+        fbo = C.c_uint()
+        gl.glGenFramebuffers(1, byref(fbo))
+        self.fbo = fbo.value
+        prev = c_int()
+        gl.glGetIntegerv(GL_FRAMEBUFFER_BINDING, byref(prev))
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
+        gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self.field_tex, 0)
+        status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER)
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, prev.value)
+        if status != GL_FRAMEBUFFER_COMPLETE:
+            raise RuntimeError("framebuffer do campo incompleto (0x%x)" % status)
+        vao = C.c_uint()
+        gl.glGenVertexArrays(1, byref(vao))
+        self.vao = vao.value
+        self.ready = True
+
+    # ---- quadro ----
+    def render(self, t, trail, ptr, w_logical, h_logical):
+        """t: segundos; trail: lista de (x_px, y_px, idade) em px logicos (topo=0);
+        ptr: (x_px, y_px) ou None."""
+        gl, cfg = self.gl, self.cfg
+        if not self.ready:
+            return
+        prev = c_int()
+        gl.glGetIntegerv(GL_FRAMEBUFFER_BINDING, byref(prev))
+        for cap in (GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE):
+            gl.glDisable(cap)
+        gl.glBindVertexArray(self.vao)
+
+        ox, oy, total_w, total_h = self.view or (0, 0, w_logical, h_logical)
+        aspect = total_w / float(total_h)
+        arr = self.trail_buffer
+        C.memset(arr, 0, C.sizeof(arr))
+        for i, (x, y, age) in enumerate(trail[:24]):
+            arr[i * 4:i * 4 + 4] = (((x + ox) / total_w - 0.5) * aspect, (y + oy) / total_h - 0.5, age, 1.0)
+        px, py, pon = 0.0, 0.0, 0.0
+        if ptr is not None:
+            px, py, pon = ((ptr[0] + ox) / total_w - 0.5) * aspect, (ptr[1] + oy) / total_h - 0.5, 1.0
+
+        # passe 1: campo
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
+        gl.glViewport(0, 0, self.cols, self.rows)
+        p = self.field_prog
+        gl.glUseProgram(p)
+        gl.glUniform2f(self._loc(p, "uGrid"), self.cols * total_w / w_logical, self.rows * total_h / h_logical)
+        gl.glUniform4f(self._loc(p, "uView"), ox / total_w, oy / total_h, w_logical / total_w, h_logical / total_h)
+        gl.glUniform1f(self._loc(p, "uAspect"), aspect)
+        gl.glUniform1f(self._loc(p, "uTime"), t * cfg["speed"])
+        gl.glUniform1f(self._loc(p, "uQuiet"), cfg["quiet"])
+        gl.glUniform1f(self._loc(p, "uBpm"), cfg["bpm"])
+        gl.glUniform1i(self._loc(p, "uCursor"), cfg["cursor"])
+        gl.glUniform4fv(self._loc(p, "uTrail"), 24, arr)
+        gl.glUniform3f(self._loc(p, "uPtr"), px, py, pon)
+        gl.glUniform1f(self._loc(p, "uRadius"), cfg["radius_px"] / float(total_h))
+        gl.glUniform1f(self._loc(p, "uFade"), cfg["fade"])
+        gl.glActiveTexture(GL_TEXTURE2)
+        gl.glBindTexture(GL_TEXTURE_2D, self.word_tex)
+        gl.glUniform1i(self._loc(p, "uWord"), 2)
+        gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+
+        # passe 2: caracteres
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, prev.value)
+        gl.glViewport(0, 0, self.w_px, self.h_px)
+        d = self.disp_prog
+        gl.glUseProgram(d)
+        gl.glActiveTexture(GL_TEXTURE0)
+        gl.glBindTexture(GL_TEXTURE_2D, self.field_tex)
+        gl.glActiveTexture(GL_TEXTURE1)
+        gl.glBindTexture(GL_TEXTURE_2D, self.atlas_tex)
+        gl.glUniform1i(self._loc(d, "uField"), 0)
+        gl.glUniform1i(self._loc(d, "uAtlas"), 1)
+        gl.glUniform2f(self._loc(d, "uRes"), float(self.w_px), float(self.h_px))
+        gl.glUniform2f(self._loc(d, "uCell"), float(self.cw), float(self.ch))
+        gl.glUniform2f(self._loc(d, "uGrid"), float(self.cols), float(self.rows))
+        gl.glUniform1i(self._loc(d, "uMark"), 1 if cfg["mark"] == "dot" else 0)
+        gl.glUniform1i(self._loc(d, "uTexture"), 1 if cfg["texture"] == "letters" else 0)
+        gl.glUniform1i(self._loc(d, "uN"), len(self.ramp))
+        gl.glUniform1i(self._loc(d, "uNL"), len(self.letters))
+        gl.glUniform3f(self._loc(d, "uInk"), *cfg["ink"])
+        gl.glUniform3f(self._loc(d, "uAccent"), *cfg["accent"])
+        gl.glUniform3f(self._loc(d, "uBg"), *cfg["bg"])
+        gl.glUniform1f(self._loc(d, "uOpacity"), cfg["opacity"])
+        gl.glUniform1f(self._loc(d, "uGlow"), cfg["glow"])
+        gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+        if cfg.get("debug"):
+            err = gl.glGetError()
+            if err and err != getattr(self, "_last_err", 0):
+                print(f"[gpu] erro OpenGL 0x{err:x} no fundo '{cfg['preset']}'", file=sys.stderr)
+            self._last_err = err
+
+
+
+def release_renderer(r):
+    """Libera recursos GPU mesmo quando setup() falhou no meio da inicializacao."""
+    if r is None or not hasattr(r, "gl"):
+        return
+    gl = r.gl
+    textures = [int(getattr(r, name, 0) or 0)
+                for name in ("atlas_tex", "word_tex", "field_tex")]
+    textures = [x for x in textures if x]
+    if textures:
+        arr = (c_uint * len(textures))(*textures)
+        gl.glDeleteTextures(len(textures), arr)
+    for attr, fn in (("fbo", gl.glDeleteFramebuffers), ("vao", gl.glDeleteVertexArrays)):
+        value = int(getattr(r, attr, 0) or 0)
+        if value:
+            fn(1, byref(c_uint(value)))
+        setattr(r, attr, 0)
+    for attr in ("field_prog", "disp_prog"):
+        value = int(getattr(r, attr, 0) or 0)
+        if value:
+            gl.glDeleteProgram(value)
+        setattr(r, attr, 0)
+    r.atlas_tex = r.word_tex = r.field_tex = 0
+    r._locs.clear()
+    r.ready = False
+
+
+def make_atlas_glyph_fn(font, size_px, cw, ch):
+    """char -> bytes (cw*ch, cobertura 0..255). Pango (com fallback de fonte p/ kanji, braille...)
+    e, se faltar, a API simples do Cairo."""
+    import cairo
+    pango = None
+    try:
+        import gi
+        gi.require_version("Pango", "1.0")
+        gi.require_version("PangoCairo", "1.0")
+        from gi.repository import Pango, PangoCairo
+        desc = Pango.FontDescription()
+        desc.set_family(font)
+        desc.set_absolute_size(size_px * Pango.SCALE)
+        pango = (Pango, PangoCairo, desc)
+    except Exception:
+        pango = None
+
+    def tight(surf):
+        surf.flush()
+        data, stride = surf.get_data(), surf.get_stride()
+        return b"".join(bytes(data[y * stride:y * stride + cw]) for y in range(ch))
+
+    def via_pango(c):
+        Pango, PangoCairo, desc = pango
+        surf = cairo.ImageSurface(cairo.FORMAT_A8, cw, ch)
+        ctx = cairo.Context(surf)
+        ctx.set_source_rgba(0, 0, 0, 1)
+        layout = PangoCairo.create_layout(ctx)
+        layout.set_font_description(desc)
+        layout.set_text(c, -1)
+        _ink, logical = layout.get_pixel_extents()
+        lw = max(1, logical.width)
+        sx = min(1.0, cw / float(lw))                      # glifo largo demais: comprime p/ caber
+        ctx.translate((cw - lw * sx) / 2.0 - logical.x * sx, (ch - logical.height) / 2.0 - logical.y)
+        ctx.scale(sx, 1.0)
+        PangoCairo.show_layout(ctx, layout)
+        return tight(surf)
+
+    def via_toy(c):
+        surf = cairo.ImageSurface(cairo.FORMAT_A8, cw, ch)
+        ctx = cairo.Context(surf)
+        ctx.set_source_rgba(0, 0, 0, 1)
+        ctx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.set_font_size(size_px)
+        fe = ctx.font_extents()
+        te = ctx.text_extents(c)
+        ctx.move_to((cw - te.x_advance) / 2.0, (ch - (fe[0] + fe[1])) / 2.0 + fe[0])
+        ctx.show_text(c)
+        return tight(surf)
+
+    state = {"pango": pango is not None}
+
+    def glyph(c):
+        if state["pango"]:
+            try:
+                out = via_pango(c)
+                if len(out) == cw * ch:
+                    return out
+            except Exception as e:  # noqa: BLE001
+                print(f"aviso: Pango falhou ({e}); usando a API simples do Cairo", file=sys.stderr)
+                state["pango"] = False
+        try:
+            out = via_toy(c)
+            if len(out) == cw * ch:
+                return out
+        except Exception:  # noqa: BLE001
+            pass
+        return bytes(cw * ch)
+
+    return glyph
+
+
+def make_word_fn(font, word, cw, ch):
+    """Mascara (cols x rows, R8, topo primeiro) com a palavra centralizada, p/ o fundo 'field'."""
+    import cairo
+
+    def fn(cols, rows):
+        surf = cairo.ImageSurface(cairo.FORMAT_A8, cols, rows)
+        ctx = cairo.Context(surf)
+        ctx.scale(1.0 / cw, 1.0 / ch)                      # desenhar em pixels, gravar por celula
+        ctx.set_source_rgba(0, 0, 0, 1)
+        W, H = cols * cw, rows * ch
+        ctx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        size = H * 0.55
+        ctx.set_font_size(size)
+        te = ctx.text_extents(word)
+        if te.width > W * 0.82:
+            size *= W * 0.82 / te.width
+            ctx.set_font_size(size)
+            te = ctx.text_extents(word)
+        ctx.move_to((W - te.width) / 2.0 - te.x_bearing, (H - te.height) / 2.0 - te.y_bearing)
+        ctx.show_text(word)
+        surf.flush()
+        data, stride = surf.get_data(), surf.get_stride()
+        return b"".join(bytes(data[y * stride:y * stride + cols]) for y in range(rows))
+
+    return fn
+
+
+class TrailHistory:
+    """Pontos recentes do mouse (px logicos, topo=0), espacados por distancia."""
+
+    def __init__(self, spacing_px, max_age):
+        self.spacing, self.max_age = max(2.0, spacing_px), max_age
+        self.pts, self.last = [], None
+
+    def update(self, pos, now):
+        if pos is not None:
+            if self.last is None:
+                self.pts.append((pos[0], pos[1], now))
+            else:
+                dx, dy = pos[0] - self.last[0], pos[1] - self.last[1]
+                dist = math.hypot(dx, dy)
+                if dist >= self.spacing:
+                    steps = min(24, int(dist / self.spacing))
+                    for i in range(1, steps + 1):
+                        f = i / steps
+                        self.pts.append((self.last[0] + dx * f, self.last[1] + dy * f, now))
+                else:
+                    return
+            self.last = pos
+        else:
+            self.last = None
+        self.pts = [p for p in self.pts if now - p[2] < self.max_age][-24:]
+
+    def prune(self, now):
+        self.pts = [p for p in self.pts if now - p[2] < self.max_age][-24:]
+
+    def snapshot(self, now):
+        return [(x, y, now - t) for (x, y, t) in reversed(self.pts)][:24]
+
+
+def pick_cursor(args):
+    if args.cursor == "off" or not args.trail:
+        return 0
+    if args.cursor == "auto":
+        if args.effect in OWN_CURSOR:
+            return CURSOR_MODES["own"]
+        return {"contour": 1, "fluid": 2, "swell": 3}.get(args.effect, 1)
+    return CURSOR_MODES[args.cursor]
+
+
+def make_gl_cfg(args):
+    return dict(
+        preset=args.effect, cursor=pick_cursor(args),
+        charset=args.charset_gl, mark=args.mark, texture=args.texture,
+        ink=args.rgb, accent=args.accent_rgb, bg=args.bg_rgb,
+        glow=0.8 * args.glow, opacity=max(0.0, min(1.0, args.opacity)),
+        speed=args.speed, bpm=max(0.0, min(300.0, args.bpm)), quiet=max(0.0, min(1.0, args.quiet)),
+        radius_px=args.trail_radius, fade=1.0 / max(0.05, args.trail_fade) * 0.55, word=args.word,
+        debug=args.stats)
+
+
+def run_gtk_gl(args):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+    import cairo
+
+    layer = None
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell as layer
+        if not layer.is_supported():
+            layer = None
+    except (ValueError, ImportError):
+        layer = None
+    if args.no_layer:
+        layer = None
+
+    display = Gdk.Display.get_default()
+    warn_layer_support(layer, display, args)
+    pointer = make_pointer(args, display)
+    warn_pointer_fallback(pointer, display, args)
+    use_events = isinstance(pointer, EventsPointer)
+    cfg = make_gl_cfg(args)
+    min_dt = 0.75 / max(1.0, args.fps)
+    shared = {"t": 0.0, "pos": None}
+    epoch = time.monotonic()
+    geos = [display.get_monitor(i).get_geometry() for i in range(display.get_n_monitors())]
+    left = min(g.x for g in geos); top = min(g.y for g in geos)
+    total_w = max(g.x + g.width for g in geos) - left
+    total_h = max(g.y + g.height for g in geos) - top
+    failed = {"msg": None}
+    live = {"prev": None}
+
+    def poll_pointer(now):
+        if pointer is None or not pointer.global_pos:
+            return None
+        if now - shared["t"] >= 0.004:
+            shared["pos"] = pointer.poll()
+            shared["t"] = now
+        return shared["pos"]
+
+    class GLWall(Gtk.Window):
+        def __init__(self, monitor, geo):
+            super().__init__(type=Gtk.WindowType.TOPLEVEL)
+            self.geo = geo
+            self.set_title("asciiwall")
+            self.set_decorated(False)
+            self.set_app_paintable(True)
+            self.set_skip_taskbar_hint(True)
+            self.set_skip_pager_hint(True)
+            self.set_accept_focus(False)
+            self.set_can_focus(False)
+            if layer:
+                layer.init_for_window(self)
+                layer.set_layer(self, layer.Layer.BACKGROUND)
+                layer.set_monitor(self, monitor)
+                for edge in (layer.Edge.TOP, layer.Edge.BOTTOM, layer.Edge.LEFT, layer.Edge.RIGHT):
+                    layer.set_anchor(self, edge, True)
+                layer.set_exclusive_zone(self, -1)
+                layer.set_namespace(self, "asciiwall")
+                if hasattr(layer, "set_keyboard_mode"):
+                    layer.set_keyboard_mode(self, layer.KeyboardMode.NONE)
+                else:
+                    layer.set_keyboard_interactivity(self, False)
+            else:
+                self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+                self.set_default_size(geo.width, geo.height)
+                self.move(geo.x, geo.y)
+                self.stick()
+                self.set_keep_below(True)
+
+            self.area = Gtk.GLArea()
+            self.area.set_auto_render(False)
+            self.area.set_has_alpha(False)
+            self.area.set_has_depth_buffer(False)
+            self.area.set_has_stencil_buffer(False)
+            if args.gl_es:
+                self.area.set_use_es(True)
+                self.area.set_required_version(3, 0)
+            else:
+                self.area.set_required_version(3, 3)
+            self.add(self.area)
+            self.area.connect("realize", self.on_gl_realize)
+            self.area.connect("render", self.on_render)
+            self.connect("realize", self.on_realize)
+            self.connect("map", self.on_map)
+            if use_events:
+                self.area.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+                self.area.connect("motion-notify-event", self.on_motion)
+                self.area.connect("leave-notify-event", self.on_leave)
+
+            self.renderer = None
+            self.size = None
+            self.local = None
+            self.hist = TrailHistory(cfg["radius_px"] * 0.35, 1.6)
+            self.last_tick = 0.0
+            self.t0 = epoch
+            self.st = {"n": 0, "cpu": 0.0, "t": self.t0}
+
+        def on_realize(self, _w):
+            if not use_events:
+                self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+
+        def on_map(self, _w):
+            self.area.add_tick_callback(self.on_tick, None)
+
+        def on_motion(self, _w, ev):
+            self.local = (ev.x, ev.y)
+            shared["pos"] = (self.geo.x + ev.x, self.geo.y + ev.y)
+            return False
+
+        def on_leave(self, _w, _ev):
+            if self.local is not None and shared["pos"] == (self.geo.x + self.local[0], self.geo.y + self.local[1]):
+                shared["pos"] = None
+            self.local = None
+            return False
+
+        def set_global_pointer(self, gpos):
+            if gpos is None:
+                self.local = None
+                return
+            x, y = gpos[0] - self.geo.x, gpos[1] - self.geo.y
+            inside = 0 <= x < self.geo.width and 0 <= y < self.geo.height
+            self.local = (x, y) if inside else None
+
+        def on_gl_realize(self, area):
+            area.make_current()
+            err = area.get_error()
+            if err is not None:
+                failed["msg"] = f"nao foi possivel criar o contexto OpenGL: {err.message}"
+                GLib.idle_add(Gtk.main_quit)
+                return
+            try:
+                self.renderer = GLRenderer(cfg, es=args.gl_es)
+            except Exception as e:  # noqa: BLE001
+                failed["msg"] = f"falha ao carregar o OpenGL: {e}"
+                GLib.idle_add(Gtk.main_quit)
+
+        def on_tick(self, widget, _clock, _data):
+            now = time.monotonic()
+            if now - self.last_tick < min_dt:
+                return True
+            self.last_tick = now
+            if pointer is not None and pointer.global_pos:
+                self.set_global_pointer(poll_pointer(now))
+            if cfg["cursor"] in (1, 2, 4):
+                self.hist.update(self.local, now)
+                if self.local is None:
+                    self.hist.prune(now)
+            self.area.queue_render()
+            return True
+
+        def on_render(self, area, _gl_ctx):
+            t_cpu = time.perf_counter()
+            if self.renderer is None:
+                return True
+            w, h = area.get_allocated_width(), area.get_allocated_height()
+            sf = area.get_scale_factor()
+            if (w, h, sf) != self.size:
+                try:
+                    release_renderer(self.renderer)
+                    m = make_cairo_metrics(args.font, args.font_size * sf)
+                    ch = max(6, int(round(m.cell_h)))
+                    cw = ch if is_wide(cfg["charset"]) else max(4, int(round(m.cell_w)))
+                    glyph_fn = make_atlas_glyph_fn(args.font, args.font_size * sf, cw, ch)
+                    word_fn = make_word_fn(args.font, cfg["word"], cw, ch) if cfg["preset"] == "field" else None
+                    self.renderer.setup(w * sf, h * sf, cw, ch, glyph_fn, word_fn)
+                    self.size = (w, h, sf)
+                except Exception as e:  # noqa: BLE001
+                    self.size = None
+                    if rollback_live(str(e).strip().splitlines()[0] if str(e).strip() else "erro"):
+                        return True
+                    failed["msg"] = f"erro ao preparar o renderer GPU:\n{e}"
+                    GLib.idle_add(Gtk.main_quit)
+                    return True
+                live["prev"] = None                  # a troca ao vivo deu certo
+            now = time.monotonic()
+            trail = self.hist.snapshot(now) if cfg["cursor"] in (1, 2, 4) else []
+            ptr = self.local if cfg["cursor"] else None
+            extended = args.monitor_layout == "extended" and cfg["preset"] != "field"
+            self.renderer.view = (self.geo.x-left, self.geo.y-top, total_w, total_h) if extended else None
+            if extended and cfg["cursor"] and shared["pos"] is not None:
+                ptr = (shared["pos"][0]-self.geo.x, shared["pos"][1]-self.geo.y)
+            try:
+                self.renderer.render(now - self.t0, trail, ptr, float(w), float(h))
+            except Exception as e:  # noqa: BLE001
+                if rollback_live(str(e)):
+                    return True
+                if not failed["msg"]:
+                    failed["msg"] = f"erro ao desenhar:\n{e}"
+                    GLib.idle_add(Gtk.main_quit)
+                return True
+            if True:
+                st = self.st
+                st["n"] += 1
+                st["cpu"] += time.perf_counter() - t_cpu
+                if now - st["t"] >= 1.0:
+                    el = now - st["t"]
+                    perf_sample(self, "GPU / OpenGL ES" if args.gl_es else "GPU / OpenGL", st["n"] / el, st["cpu"] / max(1, st["n"]) * 1000, w, h)
+                    if args.stats: print(f"[gpu {w}x{h} x{sf}] quadros={st['n'] / el:.0f}/s "
+                          f"cpu={st['cpu'] / max(1, st['n']) * 1000:.2f}ms/quadro "
+                          f"grade={self.renderer.cols}x{self.renderer.rows}", file=sys.stderr)
+                    st.update(n=0, cpu=0.0, t=now)
+            return True
+
+    walls = []
+    for i in range(display.get_n_monitors()):
+        mon = display.get_monitor(i)
+        if args.monitor_layout == "primary":
+            if mon != (display.get_primary_monitor() or display.get_monitor(0)):
+                continue
+        elif args.monitor is not None and args.monitor_layout != "extended" and i != args.monitor:
+            continue
+        wall = GLWall(mon, mon.get_geometry())
+        wall.show_all()
+        walls.append(wall)
+    if not walls:
+        raise SystemExit("nenhum monitor encontrado (confira --monitor)")
+
+    def apply_live_gl(new):
+        live["prev"] = (dict(cfg), dict(vars(args)))          # para voltar se algo falhar
+        old_resources = (cfg["preset"], cfg["charset"], cfg["word"], args.font, args.font_size)
+        apply_to_args(args, new)
+        cfg.clear()
+        cfg.update(make_gl_cfg(args))
+        for w in walls:
+            if old_resources != (cfg["preset"], cfg["charset"], cfg["word"], args.font, args.font_size):
+                w.size = None
+            w.hist.spacing = max(2.0, cfg["radius_px"] * 0.35)
+
+    def rollback_live(reason):
+        """Troca ao vivo falhou: volta para a configuracao anterior em vez de ficar preto."""
+        prev = live["prev"]
+        live["prev"] = None
+        if prev is None:
+            return False
+        print(f"[ao vivo] nao consegui aplicar ({reason}); voltando a configuracao anterior",
+              file=sys.stderr)
+        cfg.clear()
+        cfg.update(prev[0])
+        vars(args).clear()
+        vars(args).update(prev[1])
+        for w in walls:
+            w.size = None
+        return True
+
+    start_live_watch(GLib, True, apply_live_gl)
+
+    try:
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, Gtk.main_quit)
+    except (ValueError, ImportError, AttributeError):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, Gtk.main_quit)
+
+    mode = ("layer-shell (Wayland)" if layer else
+            ("fallback Wayland (sem layer-shell)" if display_is_wayland(display) else "janela DESKTOP (X11)"))
+    ptr = pointer.name if pointer else "desligado"
+    print(f"asciiwall[GPU]: fundo={args.effect} cursor={args.cursor} modo={mode} mouse={ptr} "
+          f"monitores={len(walls)} {args.fps:.0f}fps {'GLES' if args.gl_es else 'OpenGL'}", file=sys.stderr)
+    if isinstance(pointer, EventsPointer) and cfg["cursor"]:
+        print("aviso: neste compositor o cursor so reage com o mouse sobre o wallpaper "
+              "(area de trabalho visivel).", file=sys.stderr)
+    GLib.timeout_add(1000, perf_publish)
+    Gtk.main()
+    if failed["msg"]:
+        raise SystemExit(f"asciiwall: {failed['msg']}\nTente: --gl-es   ou   --renderer cpu")
+
+
+
+
+# --------------------------------------------------------------------------
+
+def build_parser():
+    p = argparse.ArgumentParser(description="Papel de parede ASCII ao vivo (nativo).")
+    p.add_argument("--effect", choices=["contour", "rain", "wave", "stars", "image"] +
+                   [x for x in PRESETS if x != "contour"], default="contour",
+                   help="fundo. GPU: " + ", ".join(PRESETS) + " | CPU: rain, wave, stars, image")
+    p.add_argument("--renderer", choices=["auto", "gl", "cpu"], default="auto",
+                   help="gl = placa de video (60 fps); cpu = Cairo. auto: gl nos fundos novos, cpu no resto")
+    p.add_argument("--palette", choices=sorted(PALETTES), default="violet",
+                   help="cores prontas (--color/--accent/--bg sobrescrevem)")
+    p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "off"], default="lantern",
+                   help="resposta ao mouse (modo gl): trail, fluid, lantern; auto = a propria do fundo")
+    p.add_argument("--mark", choices=["glyph", "dot"], default="glyph",
+                   help="modo gl: caracteres ou pontos de meio-tom")
+    p.add_argument("--texture", choices=["ramp", "letters"], default="ramp",
+                   help="modo gl: degrade de caracteres ou letras espalhadas acesas pelo tom")
+    p.add_argument("--opacity", type=float, default=1.0, help="modo gl: opacidade da tinta (0 a 1)")
+    p.add_argument("--quiet", type=float, default=0.0,
+                   help="modo gl: 0 a 1, deixa o centro da tela mais vazio")
+    p.add_argument("--word", default="ASCII", help="modo gl, fundo 'field': a palavra que vira o fundo")
+    p.add_argument("--gl-es", action="store_true", help="modo gl: usa OpenGL ES em vez de OpenGL")
+    p.add_argument("--no-gl-es", dest="gl_es", action="store_false", help="desativa OpenGL ES")
+    p.set_defaults(gl_es=False)
+    p.add_argument("--list", action="store_true", help="lista fundos, conjuntos de caracteres e paletas")
+    p.add_argument("--doctor", action="store_true", help="verifica dependencias, backend grafico e compositor")
+    p.add_argument("--set", nargs="*", metavar="CHAVE=VALOR", default=None,
+                   help="muda opcoes no programa JA em execucao (e salva): --set effect=caustics palette=ocean; "
+                        "--set reset limpa; --set sozinho mostra o que esta salvo")
+    p.add_argument("--image", help="imagem de origem (efeito 'image')")
+    p.add_argument("--color", default=None, help="cor principal (hex)")
+    p.add_argument("--accent", default=None, help="contour: cor das linhas-mestras")
+    p.add_argument("--bg", default=None, help="cor de fundo (hex)")
+    p.add_argument("--color-mode", choices=["accent", "full"], default="accent",
+                   help="image: 'accent' usa --color, 'full' usa as cores da imagem")
+    p.add_argument("--charset", default=None,
+                   help="nome (" + ", ".join(sorted(CHARSETS)) + ") ou texto livre, do mais vazio ao mais denso")
+    p.add_argument("--rain-chars", default=None, help="caracteres usados na chuva")
+    p.add_argument("--font", default="monospace")
+    p.add_argument("--font-size", type=float, default=13.0)
+    p.add_argument("--fps", type=float, default=60.0,
+                   help="taxa maxima de quadros do cursor/rastro")
+    p.add_argument("--sim-fps", type=float, default=None,
+                   help="taxa de atualizacao do fundo (padrao: 15, rain/stars 30)")
+    p.add_argument("--no-patch", action="store_true",
+                   help="desliga a atualizacao por diferenca (use se notar falhas visuais)")
+    p.add_argument("--patch", dest="no_patch", action="store_false",
+                   help="reativa a atualizacao por diferenca")
+    p.set_defaults(no_patch=False)
+    p.add_argument("--aa", choices=["gray", "none"], default="gray",
+                   help="suavizacao do texto: 'none' e ~2x mais rapido, com visual pixelado")
+    p.add_argument("--stats", action="store_true",
+                   help="imprime tempos de desenho periodicamente (diagnostico)")
+    p.add_argument("--no-stats", dest="stats", action="store_false", help="desativa estatisticas")
+    p.set_defaults(stats=False)
+    p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--bpm", type=float, default=0.0,
+                   help="sincronizacao ritmica manual para topographic/ribbon/zine; 0 desliga, ex.: 120")
+    p.add_argument("--density", type=float, default=0.55)
+    p.add_argument("--seed", type=int, default=7, help="contour: semente do terreno")
+    p.add_argument("--style", choices=["bands", "lines"], default="bands",
+                   help="contour: 'bands' (faixas + glow, como no site) ou 'lines'")
+    p.add_argument("--spacing", type=float, default=11.0,
+                   help="contour: distancia media entre curvas, em celulas")
+    p.add_argument("--line-width", type=float, default=1.6,
+                   help="contour/bands: meia-largura das faixas, em celulas")
+    p.add_argument("--glow", type=float, default=1.0,
+                   help="contour/bands: intensidade do brilho de fundo (0 = sem glow)")
+    p.add_argument("--min-level", type=int, default=2,
+                   help="contour/bands: nivel minimo do degrade (1 = inclui o ponto fraco '.', mais lento)")
+    p.add_argument("--glow-radius", type=int, default=2,
+                   help="contour/bands: alcance do glow, em celulas")
+    p.add_argument("--scale", type=float, default=1.0,
+                   help="contour: tamanho das formas do terreno (maior = formas maiores)")
+    p.add_argument("--warp", type=float, default=2.5,
+                   help="contour: aneis que o cursor levanta no terreno (0 = nada)")
+    p.add_argument("--shimmer", type=float, default=0.12,
+                   help="image: brilho ondulante (0 = imagem estatica, CPU ~0)")
+    p.add_argument("--invert", action="store_true", help="image: inverte luminancia")
+    p.add_argument("--no-invert", dest="invert", action="store_false", help="nao inverte a imagem")
+    p.set_defaults(invert=False)
+    p.add_argument("--trail", action=argparse.BooleanOptionalAction, default=True,
+                   help="rastro de caracteres no cursor (--no-trail desliga)")
+    p.add_argument("--trail-color", default=None, help="cor do rastro (hex)")
+    p.add_argument("--trail-radius", type=float, default=95.0, help="raio em pixels")
+    p.add_argument("--trail-fade", type=float, default=0.4,
+                   help="constante de tempo do desvanecer, em segundos")
+    p.add_argument("--pointer", choices=["auto", "hyprland", "x11", "events", "none"],
+                   default="auto", help="mouse: auto (seguro), hyprland, x11, events (pode capturar cliques) ou none")
+    p.add_argument("--no-layer", action="store_true",
+                   help="nao usar layer-shell (janela comum/DESKTOP; fallback para X11)")
+    p.add_argument("--layer", dest="no_layer", action="store_false",
+                   help="permite o uso de layer-shell (padrao)")
+    p.set_defaults(no_layer=False)
+    p.add_argument("--monitor-layout", choices=["independent", "extended", "primary"], default="independent", help="disposicao dos monitores (extended: GPU, exceto Field)")
+    p.add_argument("--monitor", type=int, default=None,
+                   help="indice do monitor (padrao: todos)")
+    return p
+
+
+GL_ONLY = set(PRESETS) - {"contour"}
+CPU_ONLY = {"rain", "wave", "stars", "image"}
+ORIG_ARGV = []
+# opcoes que nao mudam com o programa aberto (janela, modo, taxa de quadros...)
+LIVE_IMMUTABLE = {"monitor_layout", "renderer", "no_layer", "monitor", "pointer", "gl_es", "fps", "sim_fps", "stats",
+                  "list", "doctor", "set", "aa", "no_patch"}
+
+
+def print_catalog():
+    print("Fundos (GPU):  " + ", ".join(PRESETS))
+    print("Fundos (CPU):  contour, rain, wave, stars, image")
+    print("Cursor:        auto, trail, fluid, lantern, off")
+    print("Paletas:       " + ", ".join(sorted(PALETTES)))
+    print("Caracteres:")
+    for name in sorted(CHARSETS):
+        print(f"  {name:10s} {CHARSETS[name].strip()[:40]}")
+
+
+def validate_numeric_args(args):
+    """Falha cedo com mensagens claras para valores que poderiam quebrar o desenho."""
+    positive = {
+        "--font-size": args.font_size,
+        "--fps": args.fps,
+        "--trail-radius": args.trail_radius,
+        "--trail-fade": args.trail_fade,
+    }
+    if args.sim_fps is not None:
+        positive["--sim-fps"] = args.sim_fps
+    for option, value in positive.items():
+        if value <= 0:
+            raise SystemExit(f"{option} precisa ser maior que zero")
+    if args.glow_radius < 1:
+        raise SystemExit("--glow-radius precisa ser pelo menos 1")
+    if args.min_level < 1:
+        raise SystemExit("--min-level precisa ser pelo menos 1")
+    if args.spacing <= 0 or args.scale <= 0 or args.line_width <= 0:
+        raise SystemExit("--spacing, --scale e --line-width precisam ser maiores que zero")
+    if not math.isfinite(args.bpm) or not 0.0 <= args.bpm <= 300.0:
+        raise SystemExit("--bpm precisa estar entre 0 e 300 (0 desliga a sincronizacao)")
+
+
+def finalize_args(args):
+    """Valida e resolve cores/caracteres. Devolve True se o modo e GPU."""
+    if args.cursor not in ("off", "lantern"):
+        args.cursor = "lantern"
+    if args.cursor == "lantern":
+        args.trail = True
+    validate_numeric_args(args)
+    if args.effect == "image" and not args.image:
+        raise SystemExit("o efeito 'image' precisa de --image caminho.jpg")
+    use_gl = args.renderer == "gl" or (args.renderer == "auto" and args.effect in GL_ONLY)
+    if use_gl and args.effect in CPU_ONLY:
+        raise SystemExit(f"o fundo '{args.effect}' so existe no modo cpu (--renderer cpu)")
+    if not use_gl and args.effect in GL_ONLY:
+        raise SystemExit(f"o fundo '{args.effect}' so existe no modo gl (--renderer gl)")
+
+    pal_ink, pal_accent, pal_bg = PALETTES[args.palette]
+    try:
+        args.rgb = parse_color(args.color or pal_ink)
+        args.bg_rgb = parse_color(args.bg or pal_bg)
+        if args.accent:
+            args.accent_rgb = parse_color(args.accent)
+        elif args.color:
+            args.accent_rgb = lighten(args.rgb, 0.55)
+        else:
+            args.accent_rgb = parse_color(pal_accent)
+        args.trail_rgb = (parse_color(args.trail_color) if args.trail_color
+                          else lighten(args.rgb, 0.75))
+    except ValueError as e:
+        raise SystemExit(str(e))
+
+    if not use_gl and args.monitor_layout == "extended":
+        print("aviso: modo estendido indisponivel em CPU; usando telas independentes", file=sys.stderr)
+        args.monitor_layout = "independent"
+    if not use_gl:
+        args.trail = False
+        args.warp = 0
+    if use_gl:
+        args.charset_gl = resolve_charset(args.charset)
+        if len(args.charset_gl) < 2:
+            raise SystemExit("--charset precisa de pelo menos 1 caractere alem do vazio")
+    else:
+        args.charset = CHARSETS.get(args.charset, args.charset) if args.charset else DEFAULT_CHARSET
+        if len(args.charset) < 2:
+            raise SystemExit("--charset precisa de pelo menos 2 caracteres")
+        if args.effect == "contour" or args.trail:
+            need_numpy("contour/trail (use --no-trail com outro efeito)")
+    return use_gl
+
+
+# ---------- mudancas ao vivo: ~/.config/asciiwall/live.conf ----------
+def live_conf_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "asciiwall", "live.conf")
+
+
+def read_live_pairs():
+    """[(chave, valor)] salvos, na ordem."""
+    try:
+        with open(live_conf_path(), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            out.append((k.strip(), v.strip()))
+    return out
+
+
+def pairs_to_tokens(pairs):
+    parser = build_parser()
+    tokens = []
+    for key, val in pairs:
+        key = key.strip().lstrip("-").replace("_", "-")
+        flag = "--" + key
+        if key == "trail":
+            normalized = val.lower()
+            if normalized in ("on", "1", "true", "sim", "yes", "ativado"):
+                tokens.append("--trail")
+            elif normalized in ("off", "0", "false", "nao", "não", "no", "desativado"):
+                tokens.append("--no-trail")
+            else:
+                raise ValueError("trail aceita apenas on/off (ou true/false)")
+            continue
+        act = parser._option_string_actions.get(flag)
+        if act is None:
+            raise ValueError(f"opcao desconhecida: {key}")
+        if isinstance(act, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
+            truth = val.lower() in ("on", "1", "true", "sim", "yes", "ativado")
+            falsehood = val.lower() in ("off", "0", "false", "nao", "não", "no", "desativado")
+            if not (truth or falsehood):
+                raise ValueError(f"{key} aceita apenas on/off (ou true/false)")
+            wants_store_true = isinstance(act, argparse._StoreTrueAction)
+            if truth == wants_store_true:
+                tokens.append(flag)
+            else:
+                inverse = {
+                    "gl-es": "--no-gl-es", "invert": "--no-invert", "no-layer": "--layer",
+                    "stats": "--no-stats", "no-patch": "--patch",
+                }
+                neg = inverse.get(key)
+                if neg is None:
+                    raise ValueError(f"nao ha forma de desativar {key} ao vivo")
+                tokens.append(neg)
+            continue
+        tokens += [flag, val]
+    return tokens
+
+
+def live_set(items):
+    """--set: grava as mudancas; o programa em execucao as aplica sozinho em ~0,5 s."""
+    path = live_conf_path()
+    if not items:
+        cur = read_live_pairs()
+        print(f"arquivo: {path}")
+        print("\n".join(f"  {k}={v}" for k, v in cur) if cur else "  (vazio)")
+        print("\nUso: --set effect=caustics palette=ocean charset=matrix | --set reset")
+        return
+    if items == ["reset"]:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        print("ok: configuracoes salvas apagadas (voltam ao que foi dado na linha de comando)")
+        return
+    new = []
+    for it in items:
+        if "=" not in it:
+            raise SystemExit(f"use CHAVE=VALOR (recebi '{it}'). Exemplo: effect=caustics")
+        k, v = it.split("=", 1)
+        key = k.strip().lstrip("-").replace("_", "-")
+        if key.replace("-", "_") in LIVE_IMMUTABLE:
+            raise SystemExit(f"{key} exige reiniciar o programa; nao e uma opcao ao vivo")
+        new.append((key, v.strip()))
+    merged = dict(read_live_pairs())
+    merged.update(dict(new))
+    try:
+        toks = pairs_to_tokens(list(merged.items()))
+        p = build_parser()
+        p.exit_on_error = False
+        candidate = p.parse_args(ORIG_ARGV + toks)
+        finalize_args(candidate)                 # valida cores, combinacoes e limites antes de salvar
+    except (ValueError, argparse.ArgumentError, SystemExit) as e:
+        raise SystemExit(f"valor invalido: {e}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# asciiwall: mudancas ao vivo (apagar com: asciiwall.py --set reset)\n")
+        f.write("".join(f"{k}={v}\n" for k, v in merged.items()))
+    print("ok, salvo: " + " ".join(f"{k}={v}" for k, v in new))
+    print("(se o asciiwall estiver rodando, ele aplica em instantes)")
+
+
+def start_live_watch(GLib, use_gl, apply_cb):
+    path = live_conf_path()
+
+    def mtime():
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0.0
+
+    state = {"m": mtime()}
+
+    def check():
+        m = mtime()
+        if m == state["m"]:
+            return True
+        state["m"] = m
+        try:
+            tokens = pairs_to_tokens(read_live_pairs())
+            parser = build_parser()
+            parser.exit_on_error = False
+            new = parser.parse_args(ORIG_ARGV + tokens)
+            new_gl = finalize_args(new)
+        except (ValueError, argparse.ArgumentError, SystemExit) as e:
+            print(f"[ao vivo] configuracao invalida, mantendo a atual: {e}", file=sys.stderr)
+            return True
+        if new_gl != use_gl:
+            print("[ao vivo] trocar entre os modos gpu e cpu exige reiniciar o asciiwall "
+                  "(pkill -f asciiwall.py)", file=sys.stderr)
+            return True
+        apply_cb(new)
+        print("[ao vivo] aplicado: " + (" ".join(tokens) or "(padrao)"), file=sys.stderr)
+        return True
+
+    GLib.timeout_add(500, check)
+
+
+def apply_to_args(args, new, extra_keep=()):
+    keep = {k: getattr(args, k) for k in (LIVE_IMMUTABLE | set(extra_keep))}
+    vars(args).update(vars(new))
+    vars(args).update(keep)
+
+
+def run_doctor():
+    """Diagnostico sem iniciar a janela do wallpaper."""
+    import ctypes.util
+    import importlib.util
+    import platform
+
+    print("asciiwall - diagnostico")
+    print(f"Python: {platform.python_version()} ({sys.executable})")
+    for module, label in (("gi", "PyGObject"), ("cairo", "PyCairo"), ("numpy", "NumPy")):
+        try:
+            available = importlib.util.find_spec(module) is not None
+        except (ImportError, ValueError):
+            available = False
+        print(f"{label}: {'OK' if available else 'ausente'}")
+
+    print(f"Sessao: XDG_SESSION_TYPE={os.environ.get('XDG_SESSION_TYPE', '(nao definido)')}")
+    print(f"Desktop: XDG_CURRENT_DESKTOP={os.environ.get('XDG_CURRENT_DESKTOP', '(nao definido)')}")
+    print(f"Wayland: {'definido' if os.environ.get('WAYLAND_DISPLAY') else 'nao definido'}; "
+          f"X11 DISPLAY: {'definido' if os.environ.get('DISPLAY') else 'nao definido'}")
+
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gtk, Gdk
+        display = Gdk.Display.get_default()
+        print(f"GTK: {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}")
+        print(f"Backend GDK: {type(display).__name__ if display is not None else 'sem display grafico'}")
+        try:
+            gi.require_version("GtkLayerShell", "0.1")
+            from gi.repository import GtkLayerShell
+            supported = display is not None and GtkLayerShell.is_supported()
+            print(f"GTK Layer Shell: {'suportado nesta sessao' if supported else 'biblioteca presente, protocolo indisponivel'}")
+        except (ImportError, ValueError):
+            print("GTK Layer Shell: typelib/biblioteca ausente (opcional)")
+    except Exception as exc:
+        print(f"GTK3: falhou ({exc})")
+
+    for lib in ("GL", "EGL", "GLESv2"):
+        print(f"lib{lib}: {ctypes.util.find_library(lib) or 'nao encontrada'}")
+    print("\nNota: detectar OpenGL nao confirma que a GPU consiga criar um contexto 3.3. "
+          "O teste real acontece ao iniciar um efeito GPU.")
+
+
+# Lightweight per-monitor telemetry; no GPU synchronization or frame readback.
+_perf_samples = {}
+
+def perf_sample(wall, renderer, fps, ms, w, h):
+    _perf_samples[id(wall)] = dict(renderer=renderer, fps=fps, ms=ms,
+                                  width=w, height=h, timestamp=time.monotonic())
+
+def perf_publish():
+    path = os.path.join(os.path.dirname(live_conf_path()), "performance.json")
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dict(pid=os.getpid(), timestamp=time.monotonic(),
+                           monitors=list(_perf_samples.values())), f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return True
+
+def instance_lock():
+    path = os.path.join(os.path.dirname(live_conf_path()), "wallpaper.lock")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lock = open(path, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise SystemExit("Asciiwall ja esta rodando.")
+    return lock
+
+
+def main():
+    global ORIG_ARGV
+    ORIG_ARGV = sys.argv[1:]
+    parser = build_parser()
+    pre = parser.parse_args(ORIG_ARGV)
+    if pre.list:
+        print_catalog()
+        return
+    if pre.doctor:
+        run_doctor()
+        return
+    if pre.set is not None:
+        live_set(pre.set)
+        return
+    try:
+        tokens = pairs_to_tokens(read_live_pairs())
+    except ValueError as e:
+        print(f"aviso: ignorando {live_conf_path()} ({e})", file=sys.stderr)
+        tokens = []
+    args = parser.parse_args(ORIG_ARGV + tokens)
+    if tokens:
+        print(f"[ao vivo] usando mudancas salvas em {live_conf_path()}: {' '.join(tokens)}", file=sys.stderr)
+    use_gl = finalize_args(args)
+    with instance_lock():
+        if use_gl:
+            run_gtk_gl(args)
+        else:
+            run_gtk(args)
+
+
+if __name__ == "__main__":
+    main()

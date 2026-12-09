@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.bak
+*.zip
+*.tmp
+.venv/
+venv/
+.cache/
+.env
+live.conf
