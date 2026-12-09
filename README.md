@@ -1,39 +1,274 @@
-# Asciiwall Standalone
-Wallpaper ASCII animado para Linux, com GTK3/Cairo e OpenGL direto. Inclui 19 presets GPU, efeitos CPU, 12 paletas, interação com mouse e Control Center com prévias ilustrativas.
+# AsciiWall
 
-## Instalação
-Extraia todos os arquivos em uma pasta permanente, por exemplo `~/Documents/AsciiWall`.
-- Fedora: `bash install-fedora.sh`
-- Arch: `bash install-arch.sh`
-- Diagnóstico: `python3 asciiwall.py --doctor`
-- GUI: `python3 asciiwall-gui.py`
-- Motor: `python3 asciiwall.py --effect ribbon --pointer events`
+A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, GTK3, Cairo and OpenGL.
 
-Se as dependências já estiverem instaladas, não repita o instalador. A GUI não precisa de sudo. Feche as instâncias antigas antes de atualizar. Preserve `~/.config/asciiwall/`.
+AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and seamless multi-monitor support.
 
-Veja MANUAL_ASCIIWALL.md para configuração, menu de aplicativos e autostart; COMPATIBILITY.md para ambientes; TROUBLESHOOTING.md para erros; CHANGELOG.md para histórico e CREDITS.md para origem.
+**Development status:** Alpha
 
-O Standalone pode cobrir ícones do KDE. A prévia da GUI não reproduz exatamente os shaders. O plugin nativo experimental não faz parte deste pacote.
+## Features
 
+- 19 GPU-accelerated visual effects.
+- Additional CPU-rendered effects.
+- 12 built-in color palettes.
+- Custom colors and monospace fonts.
+- Seamless extended multi-monitor rendering.
+- Portrait and landscape monitor support.
+- Interactive flashlight cursor effect.
+- Real-time configuration updates.
+- Graphical Control Center.
+- Animated visual previews.
+- GPU and CPU effect identification.
+- Built-in performance monitoring.
+- Configurable frame rate, opacity, density and animation speed.
 
-### Seletor de fontes
-A GUI lista fontes monoespaçadas instaladas, prioriza famílias recomendadas e permite digitar uma fonte personalizada. A prévia ilustrativa usa a fonte escolhida via Pango. Fontes não são instaladas automaticamente.
+## Installation
 
-## Interface intuitiva
+Clone or download this repository into a permanent directory.
 
-A GUI apresenta abas Visual, Detalhes, Mouse, Avançado e Sistema, nomes em português, explicações junto aos controles, fontes instaladas, cartões de paletas e prévia ilustrativa. Opções com * exigem reiniciar. Restaurar padrões pede confirmação. O motor Standalone não foi alterado.
+Run the automatic installer:
 
-## Aba Desempenho
+```bash
+bash install.sh
+```
 
-Mostra FPS desenhados por monitor, tempo de desenho na CPU, renderizador, monitores com amostras, CPU e RAM do motor. Atualiza a cada segundo, independentemente da opção de diagnóstico no terminal. FPS não mede apresentação pelo compositor; tempo OpenGL não mede execução real na GPU. Reinicie o motor após atualizar.
+The installer automatically detects supported Linux distributions and installs the required dependencies.
 
-## Atualização: monitores e interação
-- Sistema → Disposição das telas: Independentes, Estendidas (GPU) ou Somente principal. Clique em Iniciar/reiniciar. Estendido usa coordenadas globais e relógio comum, sem framebuffer gigante. Field mantém campos independentes; CPU usa modo independente se solicitado estendido. Mudanças físicas de monitores exigem reiniciar. Escalas diferentes podem causar descontinuidades na grade de caracteres.
-- Mouse: Lanterna ou Desligado. Rastro, Fluido e Automático em revisão; configurações antigas migram para Lanterna. Efeitos CPU não têm interação nesta versão. A captura Events no KDE pode interferir nos cliques.
-- Otimizações: buffer de cursor reutilizado, textura de palavra mínima fora de Field, sem histórico de rastro para Lanterna, sem reconstrução de recursos GL para mudanças simples de cor e velocidade; prévia suspensa quando a GUI não está ativa. Não há redução de RAM ou FPS comprovada em hardware real.
-- Validação: sintaxe e argumentos Python; teste gráfico no KDE pendente.
+Automatic dependency installation currently supports Fedora-based and Arch-based distributions. Other distributions may require manual dependency installation.
 
+If the required dependencies are already installed, there is no need to run the installer again.
 
-### Identificação do renderizador dos efeitos
+## Getting Started
 
-O seletor identifica GPU e CPU usando as categorias do motor. Contour aceita ambos, mas Automático usa CPU; selecione GPU — OpenGL em Sistema para usar a versão GPU. Efeitos CPU podem apresentar menor fluidez.
+Launch the Control Center:
+
+```bash
+python3 asciiwall-gui.py
+```
+
+Launch the wallpaper directly:
+
+```bash
+python3 asciiwall.py --renderer gl --effect ribbon --pointer events
+```
+
+Run system diagnostics:
+
+```bash
+python3 asciiwall.py --doctor
+```
+
+List available effects:
+
+```bash
+python3 asciiwall.py --list
+```
+
+The Control Center and wallpaper engine do not require root privileges.
+
+## Control Center
+
+The graphical interface provides six configuration tabs:
+
+- **Visual:** effects, palettes, fonts and appearance.
+- **Details:** advanced visual customization.
+- **Mouse:** cursor interaction and flashlight settings.
+- **Advanced:** rendering and animation parameters.
+- **System:** renderer and monitor configuration.
+- **Performance:** real-time engine statistics.
+
+Most visual settings can be applied without restarting the wallpaper.
+
+Settings marked with an asterisk require an engine restart.
+
+The Control Center can be closed and reopened without interrupting the wallpaper.
+
+## Rendering
+
+AsciiWall supports two rendering backends:
+
+| Renderer | Description |
+|---|---|
+| GPU / OpenGL | Recommended for smooth animations and multi-monitor setups. |
+| CPU / Cairo | Alternative rendering backend with potentially lower performance. |
+| Automatic | Selects a renderer based on the active effect. |
+
+Effects are identified by their supported rendering backend in the Control Center.
+
+The Contour effect supports both CPU and GPU rendering. Automatic mode uses its CPU implementation by default. Select GPU / OpenGL to use its GPU implementation.
+
+GPU rendering is recommended for the best experience.
+
+## Multi-Monitor Support
+
+AsciiWall provides three monitor layouts:
+
+- **Independent:** each monitor displays its own animation.
+- **Extended:** a continuous animation spans multiple monitors.
+- **Primary only:** renders the wallpaper exclusively on the primary monitor.
+
+Extended mode uses shared coordinates and animation timing without allocating a single oversized framebuffer.
+
+Mixed portrait and landscape monitor configurations are supported and have been tested on KDE Plasma with Wayland.
+
+Extended rendering is currently limited to compatible GPU effects. Field and CPU-rendered effects use independent rendering.
+
+Changes to monitor layout or physical display configuration require an engine restart.
+
+## Mouse Interaction
+
+The currently available interaction modes are:
+
+- **Flashlight:** highlights the animated wallpaper around the cursor.
+- **Disabled:** disables cursor interaction.
+
+Trail, Fluid and Automatic interaction modes are temporarily unavailable while their visual quality and performance are being improved.
+
+CPU-rendered effects do not currently support mouse interaction.
+
+## Font Customization
+
+The Control Center detects installed monospace fonts and allows custom font selection.
+
+Recommended fonts include:
+
+- JetBrains Mono
+- Fira Code
+- IBM Plex Mono
+- Source Code Pro
+- Cascadia Mono
+- Hack
+- Iosevka
+- DejaVu Sans Mono
+
+Fonts are not installed automatically.
+
+## Performance
+
+The Performance tab provides real-time information about:
+
+- Rendered FPS per monitor.
+- CPU usage.
+- RAM usage.
+- CPU-side drawing time.
+- Active rendering backend.
+- Monitor activity.
+- Wallpaper engine status.
+
+Statistics are refreshed every second.
+
+### Tested Configuration
+
+| Component | Configuration |
+|---|---|
+| Operating system | Fedora Linux |
+| Desktop environment | KDE Plasma |
+| Display server | Wayland |
+| Renderer | OpenGL |
+| Graphics hardware | AMD |
+| Displays | Two 1080p monitors |
+| Orientation | Landscape and portrait |
+| Monitor layout | Extended |
+
+### Observed Performance
+
+| Metric | Observed value |
+|---|---:|
+| Monitor 1 | 60 FPS |
+| Monitor 2 | 60 FPS |
+| CPU usage | Approximately 5% |
+| RAM usage | Approximately 147 MiB |
+| CPU-side drawing time | Approximately 0.08 ms |
+
+These measurements represent a specific test configuration and may vary depending on hardware, effects and settings.
+
+Rendered FPS does not necessarily represent compositor presentation FPS. CPU-side drawing time does not measure actual GPU execution time.
+
+## Compatibility
+
+AsciiWall is designed for Linux desktop environments.
+
+KDE Plasma with Wayland is currently the primary tested environment.
+
+Compatibility with other distributions, desktop environments and compositors may vary.
+
+See [COMPATIBILITY.md](COMPATIBILITY.md) for additional information.
+
+## Configuration
+
+User configuration files are stored in:
+
+```text
+~/.config/asciiwall/
+```
+
+Preserve this directory when updating AsciiWall to retain your personal settings.
+
+Real-time configuration changes can also be applied through the command line:
+
+```bash
+python3 asciiwall.py --set palette=lavender
+```
+
+## Updating
+
+Stop existing wallpaper instances before replacing engine files:
+
+```bash
+pkill -f '[a]sciiwall.py'
+```
+
+Update the project:
+
+```bash
+git pull
+```
+
+Launch the Control Center again:
+
+```bash
+python3 asciiwall-gui.py
+```
+
+Reinstalling dependencies is not necessary unless the requirements have changed.
+
+## Known Limitations
+
+- Standalone wallpaper windows may cover KDE desktop icons.
+- Event-based mouse capture may interfere with desktop clicks.
+- CPU effects may experience reduced frame rates.
+- Extended mode is not available for every effect.
+- Mixed display scaling may cause character-grid discontinuities.
+- Control Center previews are illustrative and do not exactly reproduce the OpenGL shaders.
+- Compatibility with additional Linux environments is still being evaluated.
+
+## Roadmap
+
+- Further memory optimization.
+- Automatic rendering suspension during fullscreen gaming.
+- Improved cursor interaction effects.
+- Additional GPU-accelerated effects.
+- Migration of CPU effects to OpenGL.
+- Expanded Linux distribution support.
+- GPU utilization and VRAM monitoring.
+- Improved desktop integration.
+
+## Documentation
+
+- [User Manual](MANUAL_ASCIIWALL.md)
+- [Compatibility](COMPATIBILITY.md)
+- [Troubleshooting](TROUBLESHOOTING.md)
+- [Changelog](CHANGELOG.md)
+- [Credits](CREDITS.md)
+
+## Credits
+
+Inspired by [asciify-engine](https://github.com/ayangabryl/asciify-engine).
+
+See [CREDITS.md](CREDITS.md) for additional attribution.
+
+## Project Status
+
+AsciiWall is currently under active development and distributed privately for testing.
+
+Features, performance and compatibility may change in future releases.
