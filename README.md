@@ -4,7 +4,13 @@ A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, 
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Alpha
+**Development status:** Experimental alpha
+
+## AI-generated development
+
+All development of AsciiWall was carried out using ChatGPT, under the direction of 4F686167, who defined the requirements, tested the software and provided feedback. The code and documentation were generated and revised using AI rather than manually authored by the maintainer. This does not imply that all material is original or free of third-party rights.
+
+The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciify-engine) by ayangabryl. It is independent and is not an official port or endorsed by the upstream author. See [CREDITS.md](CREDITS.md) for attribution and provenance limitations.
 
 ## Features
 
@@ -17,7 +23,7 @@ AsciiWall transforms your desktop into a customizable, animated ASCII environmen
 - Interactive flashlight cursor effect.
 - Real-time configuration updates.
 - Graphical Control Center.
-- Animated visual previews.
+- Static color palette swatches.
 - GPU and CPU effect identification.
 - Built-in performance monitoring.
 - Configurable frame rate, opacity, density and animation speed.
@@ -176,7 +182,7 @@ Statistics are refreshed every second.
 |---|---:|
 | Monitor 1 | 60 FPS |
 | Monitor 2 | 60 FPS |
-| CPU usage | Approximately 5% of one CPU core |
+| CPU usage | Varies with effect and configuration |
 | RAM usage | Approximately 147 MiB |
 | CPU-side drawing time | Approximately 0.08 ms |
 
@@ -239,7 +245,7 @@ Reinstalling dependencies is not necessary unless the requirements have changed.
 - CPU effects may experience reduced frame rates.
 - Extended mode is not available for every effect.
 - Mixed display scaling may cause character-grid discontinuities.
-- Control Center previews are illustrative and do not exactly reproduce the OpenGL shaders.
+- Static palette swatches do not reproduce the OpenGL effects.
 - Compatibility with additional Linux environments is still being evaluated.
 
 ## Roadmap
@@ -267,6 +273,6 @@ See [CREDITS.md](CREDITS.md) for additional attribution.
 
 ## Project Status
 
-AsciiWall is currently under active development and distributed privately for testing.
+AsciiWall is an experimental project under active development. AI-generated code may contain defects; review it before use.
 
 Features, performance and compatibility may change in future releases.

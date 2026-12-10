@@ -1,13 +1,17 @@
 # Credits and third-party notices
 
-AsciiWall is an independent Python/GTK/OpenGL wallpaper project inspired by [asciify-engine](https://github.com/ayangabryl/asciify-engine) and its [gallery](https://asciify.org/), created by ayangabryl. It is not an official port or endorsed by the original author. Development included assistance from ChatGPT.
+## AI-generated development
 
-The supplied project archive contains an MIT license bearing Copyright (c) 2026 ayangabryl. That notice is retained in LICENSE. The upstream license and the origin of individual shader implementations and character ramps must be independently verified before public redistribution. This document does not claim that all code was independently written or that every component is covered by MIT.
+All development of AsciiWall was carried out using ChatGPT under the direction of 4F686167, the project maintainer. The maintainer defined requirements, tested the software and provided feedback. Code and documentation were generated and revised using AI. No claim of independent authorship of all material is made.
+
+## Upstream inspiration and attribution
+
+AsciiWall is an independent Python/GTK/OpenGL wallpaper project inspired by [asciify-engine](https://github.com/ayangabryl/asciify-engine) and its [gallery](https://asciify.org/), created by ayangabryl. It is not an official port or endorsed by the original author.
+
+Upstream copyright: Copyright (c) 2026 ayangabryl. The upstream [MIT license](https://github.com/ayangabryl/asciify-engine/blob/main/LICENSE) is retained in LICENSE. See also the upstream [third-party notices](https://github.com/ayangabryl/asciify-engine/blob/main/THIRD_PARTY.md). Third-party material remains subject to its applicable licenses.
+
+The provenance of individual shader implementations and character ramps, including the `asciify` ramp, has not been fully established. AI generation does not establish independent authorship or eliminate third-party license obligations. No additional copyright ownership claim is made. If you identify material requiring additional attribution or licensing, please notify the maintainer.
 
 ## Runtime dependencies
 
-Python, GTK 3, PyGObject, Cairo/Pycairo, NumPy, GTK Layer Shell, Pango and system OpenGL/EGL libraries are installed separately through the distribution package manager. Their respective licenses apply. Fonts are selected from the user's installed fonts; no font binaries are included in this archive.
-
-No bundled JavaScript libraries or font binaries were present in the supplied archive. This is not a complete source-provenance audit. Consult the upstream third-party notices and retain all applicable notices for any reused material before publication.
-
-The upstream repository and MIT copyright notice were checked on December 9, 2026. The upstream source tree could not be retrieved for a full comparison in the audit environment. In particular, the `asciify` character ramp and the GPU effect implementations require provenance review. The existing license notice is preserved; no additional ownership claim is made.
+Python, GTK 3, PyGObject, Cairo/Pycairo, NumPy, GTK Layer Shell, Pango and system OpenGL/EGL libraries are installed separately through the distribution package manager. Their respective licenses apply. Fonts are selected from the user's installed fonts. No separate font binaries or JavaScript vendor libraries are included in this distribution.
