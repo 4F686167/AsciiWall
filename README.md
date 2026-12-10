@@ -2,7 +2,7 @@
 
 A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, GTK3, Cairo and OpenGL.
 
-AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and seamless multi-monitor support.
+AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
 **Development status:** Alpha
 
@@ -12,7 +12,7 @@ AsciiWall transforms your desktop into a customizable, animated ASCII environmen
 - Additional CPU-rendered effects.
 - 12 built-in color palettes.
 - Custom colors and monospace fonts.
-- Seamless extended multi-monitor rendering.
+- Extended multi-monitor rendering.
 - Portrait and landscape monitor support.
 - Interactive flashlight cursor effect.
 - Real-time configuration updates.
@@ -34,7 +34,7 @@ bash install.sh
 
 The installer automatically detects supported Linux distributions and installs the required dependencies.
 
-Automatic dependency installation currently supports Fedora-based and Arch-based distributions. Other distributions may require manual dependency installation.
+The installer includes DNF, Pacman, APT, Zypper and XBPS branches. Fedora and Arch dependency lists are retained from the previous installers; the new branches and graphical compatibility are not yet validated. Use `bash install.sh --dry-run` to inspect the package command.
 
 If the required dependencies are already installed, there is no need to run the installer again.
 
@@ -176,7 +176,7 @@ Statistics are refreshed every second.
 |---|---:|
 | Monitor 1 | 60 FPS |
 | Monitor 2 | 60 FPS |
-| CPU usage | Approximately 5% |
+| CPU usage | Approximately 5% of one CPU core |
 | RAM usage | Approximately 147 MiB |
 | CPU-side drawing time | Approximately 0.08 ms |
 
@@ -192,7 +192,7 @@ KDE Plasma with Wayland is currently the primary tested environment.
 
 Compatibility with other distributions, desktop environments and compositors may vary.
 
-See [COMPATIBILITY.md](COMPATIBILITY.md) for additional information.
+See the [user manual](MANUAL_ASCIIWALL.md) for compatibility details.
 
 ## Configuration
 
@@ -256,8 +256,6 @@ Reinstalling dependencies is not necessary unless the requirements have changed.
 ## Documentation
 
 - [User Manual](MANUAL_ASCIIWALL.md)
-- [Compatibility](COMPATIBILITY.md)
-- [Troubleshooting](TROUBLESHOOTING.md)
 - [Changelog](CHANGELOG.md)
 - [Credits](CREDITS.md)
 

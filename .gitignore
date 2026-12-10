@@ -10,3 +10,8 @@ venv/
 .cache/
 .env
 live.conf
+.env.*
+*.tar.gz
+*.tgz
+*.swp
+*.swo

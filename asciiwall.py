@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-asciiwall - papel de parede ASCII ao vivo para Linux (sem navegador).
+asciiwall - animated ASCII wallpaper for Linux (no browser).
 
-Desenha direto na camada de fundo do desktop usando GTK3 + Cairo.
-Inspirado nos efeitos da asciify-engine (asciify.org), reescrito do zero e nativo.
+Renders directly on the desktop background using GTK3 and Cairo.
+Inspired by asciify-engine (asciify.org). See CREDITS.md for attribution and provenance status.
 
-Fundos CPU: contour | rain | wave | stars | image
-Fundos GPU: fluid | swell | drift | halo | caustics | contour | ripple | mesh |
+CPU effects: contour | rain | wave | stars | image
+GPU effects: fluid | swell | drift | halo | caustics | contour | ripple | mesh |
             interference | constellation | cascade | estuary | capillary | shockwave | field
 Cursor trail: rastro de caracteres/interacao com o campo, conforme o renderizador.
 
@@ -70,7 +70,7 @@ def need_numpy(what):
         elif shutil.which("apt"):
             install = "sudo apt install python3-numpy"
         else:
-            install = "instale o NumPy para o Python 3 usando o gerenciador da sua distribuicao"
+            install = "install NumPy for Python 3 using your distribution package manager"
         raise SystemExit(f"'{what}' precisa de NumPy. Instale com: {install}")
 
 
@@ -646,11 +646,11 @@ def make_pointer(args, display):
         if path:
             return HyprPointer(path)
         if mode == "hyprland":
-            raise SystemExit("--pointer hyprland, mas nao achei o socket do Hyprland")
+            raise SystemExit("--pointer hyprland: Hyprland socket not found")
     if mode in ("auto", "x11") and "x11" in type(display).__name__.lower():
         return X11Pointer(display)
     if mode == "x11":
-        raise SystemExit("--pointer x11, mas a sessao nao e X11")
+        raise SystemExit("--pointer x11: session is not X11")
     if mode == "events":
         return EventsPointer()
     if mode == "auto" and display_is_wayland(display):
@@ -1049,7 +1049,7 @@ def run_gtk(args):
         wall.show_all()
         walls.append(wall)
     if not walls:
-        raise SystemExit("nenhum monitor encontrado (confira --monitor)")
+        raise SystemExit("no monitor found (check --monitor)")
 
     def apply_live_cpu(new):
         nonlocal metrics
@@ -1176,7 +1176,7 @@ class GL:
             except OSError:
                 pass
         if not self._getproc and not self._libs:
-            raise RuntimeError("nenhuma biblioteca OpenGL encontrada (libEGL/libGL)")
+            raise RuntimeError("no OpenGL library found (libEGL/libGL)")
 
     def _load(self, name):
         ret, args = GL_SIGS[name]
@@ -1223,7 +1223,7 @@ class GL:
                     self.glGetShaderiv(shader, GL_INFO_LOG_LENGTH, byref(n))
                     log = C.create_string_buffer(max(1, n.value))
                     self.glGetShaderInfoLog(shader, n.value, None, log)
-                    raise RuntimeError("erro de shader:\n" + log.value.decode(errors="replace"))
+                    raise RuntimeError("shader error:\n" + log.value.decode(errors="replace"))
                 return shader
             except Exception:
                 if shader:
@@ -1243,7 +1243,7 @@ class GL:
             if not ok.value:
                 log = C.create_string_buffer(4096)
                 self.glGetProgramInfoLog(program, 4096, None, log)
-                raise RuntimeError("erro de link:\n" + log.value.decode(errors="replace"))
+                raise RuntimeError("link error:\n" + log.value.decode(errors="replace"))
             return program
         except Exception:
             if program:
@@ -2015,7 +2015,7 @@ class GLRenderer:
         status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER)
         gl.glBindFramebuffer(GL_FRAMEBUFFER, prev.value)
         if status != GL_FRAMEBUFFER_COMPLETE:
-            raise RuntimeError("framebuffer do campo incompleto (0x%x)" % status)
+            raise RuntimeError("incomplete field framebuffer (0x%x)" % status)
         vao = C.c_uint()
         gl.glGenVertexArrays(1, byref(vao))
         self.vao = vao.value
@@ -2098,7 +2098,7 @@ class GLRenderer:
 
 
 def release_renderer(r):
-    """Libera recursos GPU mesmo quando setup() falhou no meio da inicializacao."""
+    """Libera recursos GPU mesmo quando setup() failed no meio da inicializacao."""
     if r is None or not hasattr(r, "gl"):
         return
     gl = r.gl
@@ -2182,7 +2182,7 @@ def make_atlas_glyph_fn(font, size_px, cw, ch):
                 if len(out) == cw * ch:
                     return out
             except Exception as e:  # noqa: BLE001
-                print(f"aviso: Pango falhou ({e}); usando a API simples do Cairo", file=sys.stderr)
+                print(f"warning: Pango failed ({e}); using the basic Cairo API", file=sys.stderr)
                 state["pango"] = False
         try:
             out = via_toy(c)
@@ -2406,7 +2406,7 @@ def run_gtk_gl(args):
             area.make_current()
             err = area.get_error()
             if err is not None:
-                failed["msg"] = f"nao foi possivel criar o contexto OpenGL: {err.message}"
+                failed["msg"] = f"could not create OpenGL context: {err.message}"
                 GLib.idle_add(Gtk.main_quit)
                 return
             try:
@@ -2452,7 +2452,7 @@ def run_gtk_gl(args):
                     failed["msg"] = f"erro ao preparar o renderer GPU:\n{e}"
                     GLib.idle_add(Gtk.main_quit)
                     return True
-                live["prev"] = None                  # a troca ao vivo deu certo
+                live["prev"] = None                  # a troca live deu certo
             now = time.monotonic()
             trail = self.hist.snapshot(now) if cfg["cursor"] in (1, 2, 4) else []
             ptr = self.local if cfg["cursor"] else None
@@ -2494,7 +2494,7 @@ def run_gtk_gl(args):
         wall.show_all()
         walls.append(wall)
     if not walls:
-        raise SystemExit("nenhum monitor encontrado (confira --monitor)")
+        raise SystemExit("no monitor found (check --monitor)")
 
     def apply_live_gl(new):
         live["prev"] = (dict(cfg), dict(vars(args)))          # para voltar se algo falhar
@@ -2508,12 +2508,12 @@ def run_gtk_gl(args):
             w.hist.spacing = max(2.0, cfg["radius_px"] * 0.35)
 
     def rollback_live(reason):
-        """Troca ao vivo falhou: volta para a configuracao anterior em vez de ficar preto."""
+        """Troca live failed: volta para a configuracao anterior em vez de ficar preto."""
         prev = live["prev"]
         live["prev"] = None
         if prev is None:
             return False
-        print(f"[ao vivo] nao consegui aplicar ({reason}); voltando a configuracao anterior",
+        print(f"[live] could not apply ({reason}); restoring previous configuration",
               file=sys.stderr)
         cfg.clear()
         cfg.update(prev[0])
@@ -2553,100 +2553,100 @@ def run_gtk_gl(args):
 # --------------------------------------------------------------------------
 
 def build_parser():
-    p = argparse.ArgumentParser(description="Papel de parede ASCII ao vivo (nativo).")
+    p = argparse.ArgumentParser(description="Native animated ASCII wallpaper.")
     p.add_argument("--effect", choices=["contour", "rain", "wave", "stars", "image"] +
                    [x for x in PRESETS if x != "contour"], default="contour",
-                   help="fundo. GPU: " + ", ".join(PRESETS) + " | CPU: rain, wave, stars, image")
+                   help="effect. GPU: " + ", ".join(PRESETS) + " | CPU: rain, wave, stars, image")
     p.add_argument("--renderer", choices=["auto", "gl", "cpu"], default="auto",
-                   help="gl = placa de video (60 fps); cpu = Cairo. auto: gl nos fundos novos, cpu no resto")
+                   help="gl = OpenGL; cpu = Cairo; auto selects the backend by effect")
     p.add_argument("--palette", choices=sorted(PALETTES), default="violet",
-                   help="cores prontas (--color/--accent/--bg sobrescrevem)")
+                   help="built-in palettes (--color/--accent/--bg override them)")
     p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "off"], default="lantern",
-                   help="resposta ao mouse (modo gl): trail, fluid, lantern; auto = a propria do fundo")
+                   help="mouse response (GL): trail, fluid, lantern; auto uses the effect default")
     p.add_argument("--mark", choices=["glyph", "dot"], default="glyph",
-                   help="modo gl: caracteres ou pontos de meio-tom")
+                   help="GL: characters or halftone dots")
     p.add_argument("--texture", choices=["ramp", "letters"], default="ramp",
-                   help="modo gl: degrade de caracteres ou letras espalhadas acesas pelo tom")
-    p.add_argument("--opacity", type=float, default=1.0, help="modo gl: opacidade da tinta (0 a 1)")
+                   help="GL: character ramp or scattered letters lit by intensity")
+    p.add_argument("--opacity", type=float, default=1.0, help="GL: ink opacity (0 to 1)")
     p.add_argument("--quiet", type=float, default=0.0,
-                   help="modo gl: 0 a 1, deixa o centro da tela mais vazio")
-    p.add_argument("--word", default="ASCII", help="modo gl, fundo 'field': a palavra que vira o fundo")
-    p.add_argument("--gl-es", action="store_true", help="modo gl: usa OpenGL ES em vez de OpenGL")
-    p.add_argument("--no-gl-es", dest="gl_es", action="store_false", help="desativa OpenGL ES")
+                   help="GL: 0 to 1, reduces density at the screen center")
+    p.add_argument("--word", default="ASCII", help="GL field effect: background word")
+    p.add_argument("--gl-es", action="store_true", help="GL: use OpenGL ES instead of OpenGL")
+    p.add_argument("--no-gl-es", dest="gl_es", action="store_false", help="disable OpenGL ES")
     p.set_defaults(gl_es=False)
-    p.add_argument("--list", action="store_true", help="lista fundos, conjuntos de caracteres e paletas")
-    p.add_argument("--doctor", action="store_true", help="verifica dependencias, backend grafico e compositor")
-    p.add_argument("--set", nargs="*", metavar="CHAVE=VALOR", default=None,
-                   help="muda opcoes no programa JA em execucao (e salva): --set effect=caustics palette=ocean; "
-                        "--set reset limpa; --set sozinho mostra o que esta salvo")
-    p.add_argument("--image", help="imagem de origem (efeito 'image')")
-    p.add_argument("--color", default=None, help="cor principal (hex)")
-    p.add_argument("--accent", default=None, help="contour: cor das linhas-mestras")
-    p.add_argument("--bg", default=None, help="cor de fundo (hex)")
+    p.add_argument("--list", action="store_true", help="list effects, character sets and palettes")
+    p.add_argument("--doctor", action="store_true", help="check dependencies, graphics backend and compositor")
+    p.add_argument("--set", nargs="*", metavar="KEY=VALUE", default=None,
+                   help="change settings in the running engine (and save): --set effect=caustics palette=ocean; "
+                        "--set reset clears settings; --set alone lists saved settings")
+    p.add_argument("--image", help="source image (image effect)")
+    p.add_argument("--color", default=None, help="primary color (hex)")
+    p.add_argument("--accent", default=None, help="contour: major contour line color")
+    p.add_argument("--bg", default=None, help="background color (hex)")
     p.add_argument("--color-mode", choices=["accent", "full"], default="accent",
-                   help="image: 'accent' usa --color, 'full' usa as cores da imagem")
+                   help="image: accent uses --color; full uses image colors")
     p.add_argument("--charset", default=None,
-                   help="nome (" + ", ".join(sorted(CHARSETS)) + ") ou texto livre, do mais vazio ao mais denso")
-    p.add_argument("--rain-chars", default=None, help="caracteres usados na chuva")
+                   help="name (" + ", ".join(sorted(CHARSETS)) + ") or custom text, from least to most dense")
+    p.add_argument("--rain-chars", default=None, help="rain characters")
     p.add_argument("--font", default="monospace")
     p.add_argument("--font-size", type=float, default=13.0)
     p.add_argument("--fps", type=float, default=60.0,
-                   help="taxa maxima de quadros do cursor/rastro")
+                   help="maximum cursor/trail frame rate")
     p.add_argument("--sim-fps", type=float, default=None,
-                   help="taxa de atualizacao do fundo (padrao: 15, rain/stars 30)")
+                   help="background update rate (default: 15, rain/stars 30)")
     p.add_argument("--no-patch", action="store_true",
-                   help="desliga a atualizacao por diferenca (use se notar falhas visuais)")
+                   help="disable differential updates if visual artifacts occur")
     p.add_argument("--patch", dest="no_patch", action="store_false",
-                   help="reativa a atualizacao por diferenca")
+                   help="enable differential updates")
     p.set_defaults(no_patch=False)
     p.add_argument("--aa", choices=["gray", "none"], default="gray",
-                   help="suavizacao do texto: 'none' e ~2x mais rapido, com visual pixelado")
+                   help="text antialiasing: none gives a pixelated appearance")
     p.add_argument("--stats", action="store_true",
-                   help="imprime tempos de desenho periodicamente (diagnostico)")
-    p.add_argument("--no-stats", dest="stats", action="store_false", help="desativa estatisticas")
+                   help="periodically print drawing times (diagnostics)")
+    p.add_argument("--no-stats", dest="stats", action="store_false", help="disable statistics")
     p.set_defaults(stats=False)
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--bpm", type=float, default=0.0,
-                   help="sincronizacao ritmica manual para topographic/ribbon/zine; 0 desliga, ex.: 120")
+                   help="manual beat timing for topographic/ribbon/zine; 0 disables it, e.g. 120")
     p.add_argument("--density", type=float, default=0.55)
-    p.add_argument("--seed", type=int, default=7, help="contour: semente do terreno")
+    p.add_argument("--seed", type=int, default=7, help="contour: terrain seed")
     p.add_argument("--style", choices=["bands", "lines"], default="bands",
-                   help="contour: 'bands' (faixas + glow, como no site) ou 'lines'")
+                   help="contour: bands (bands and glow) or lines")
     p.add_argument("--spacing", type=float, default=11.0,
-                   help="contour: distancia media entre curvas, em celulas")
+                   help="contour: average contour spacing in cells")
     p.add_argument("--line-width", type=float, default=1.6,
-                   help="contour/bands: meia-largura das faixas, em celulas")
+                   help="contour/bands: band half-width in cells")
     p.add_argument("--glow", type=float, default=1.0,
-                   help="contour/bands: intensidade do brilho de fundo (0 = sem glow)")
+                   help="contour/bands: background glow intensity (0 = off)")
     p.add_argument("--min-level", type=int, default=2,
-                   help="contour/bands: nivel minimo do degrade (1 = inclui o ponto fraco '.', mais lento)")
+                   help="contour/bands: minimum ramp level (1 includes faint dots; slower)")
     p.add_argument("--glow-radius", type=int, default=2,
-                   help="contour/bands: alcance do glow, em celulas")
+                   help="contour/bands: glow radius in cells")
     p.add_argument("--scale", type=float, default=1.0,
-                   help="contour: tamanho das formas do terreno (maior = formas maiores)")
+                   help="contour: terrain feature scale (higher = larger features)")
     p.add_argument("--warp", type=float, default=2.5,
-                   help="contour: aneis que o cursor levanta no terreno (0 = nada)")
+                   help="contour: cursor-induced terrain rings (0 = off)")
     p.add_argument("--shimmer", type=float, default=0.12,
-                   help="image: brilho ondulante (0 = imagem estatica, CPU ~0)")
-    p.add_argument("--invert", action="store_true", help="image: inverte luminancia")
-    p.add_argument("--no-invert", dest="invert", action="store_false", help="nao inverte a imagem")
+                   help="image: shimmer (0 = static image)")
+    p.add_argument("--invert", action="store_true", help="image: invert luminance")
+    p.add_argument("--no-invert", dest="invert", action="store_false", help="do not invert the image")
     p.set_defaults(invert=False)
     p.add_argument("--trail", action=argparse.BooleanOptionalAction, default=True,
-                   help="rastro de caracteres no cursor (--no-trail desliga)")
-    p.add_argument("--trail-color", default=None, help="cor do rastro (hex)")
-    p.add_argument("--trail-radius", type=float, default=95.0, help="raio em pixels")
+                   help="character cursor trail (--no-trail disables it)")
+    p.add_argument("--trail-color", default=None, help="trail color (hex)")
+    p.add_argument("--trail-radius", type=float, default=95.0, help="radius in pixels")
     p.add_argument("--trail-fade", type=float, default=0.4,
-                   help="constante de tempo do desvanecer, em segundos")
+                   help="fade time constant in seconds")
     p.add_argument("--pointer", choices=["auto", "hyprland", "x11", "events", "none"],
-                   default="auto", help="mouse: auto (seguro), hyprland, x11, events (pode capturar cliques) ou none")
+                   default="auto", help="mouse: auto (safe), hyprland, x11, events (may capture clicks), or none")
     p.add_argument("--no-layer", action="store_true",
-                   help="nao usar layer-shell (janela comum/DESKTOP; fallback para X11)")
+                   help="disable layer-shell (regular/DESKTOP window; X11 fallback)")
     p.add_argument("--layer", dest="no_layer", action="store_false",
-                   help="permite o uso de layer-shell (padrao)")
+                   help="allow layer-shell (default)")
     p.set_defaults(no_layer=False)
-    p.add_argument("--monitor-layout", choices=["independent", "extended", "primary"], default="independent", help="disposicao dos monitores (extended: GPU, exceto Field)")
+    p.add_argument("--monitor-layout", choices=["independent", "extended", "primary"], default="independent", help="monitor layout (extended: GPU except Field)")
     p.add_argument("--monitor", type=int, default=None,
-                   help="indice do monitor (padrao: todos)")
+                   help="monitor index (default: all)")
     return p
 
 
@@ -2659,11 +2659,11 @@ LIVE_IMMUTABLE = {"monitor_layout", "renderer", "no_layer", "monitor", "pointer"
 
 
 def print_catalog():
-    print("Fundos (GPU):  " + ", ".join(PRESETS))
-    print("Fundos (CPU):  contour, rain, wave, stars, image")
+    print("GPU effects:  " + ", ".join(PRESETS))
+    print("CPU effects:  contour, rain, wave, stars, image")
     print("Cursor:        auto, trail, fluid, lantern, off")
-    print("Paletas:       " + ", ".join(sorted(PALETTES)))
-    print("Caracteres:")
+    print("Palettes:       " + ", ".join(sorted(PALETTES)))
+    print("Characters:")
     for name in sorted(CHARSETS):
         print(f"  {name:10s} {CHARSETS[name].strip()[:40]}")
 
@@ -2682,13 +2682,13 @@ def validate_numeric_args(args):
         if value <= 0:
             raise SystemExit(f"{option} precisa ser maior que zero")
     if args.glow_radius < 1:
-        raise SystemExit("--glow-radius precisa ser pelo menos 1")
+        raise SystemExit("--glow-radius must be at least 1")
     if args.min_level < 1:
-        raise SystemExit("--min-level precisa ser pelo menos 1")
+        raise SystemExit("--min-level must be at least 1")
     if args.spacing <= 0 or args.scale <= 0 or args.line_width <= 0:
-        raise SystemExit("--spacing, --scale e --line-width precisam ser maiores que zero")
+        raise SystemExit("--spacing, --scale and --line-width must be greater than zero")
     if not math.isfinite(args.bpm) or not 0.0 <= args.bpm <= 300.0:
-        raise SystemExit("--bpm precisa estar entre 0 e 300 (0 desliga a sincronizacao)")
+        raise SystemExit("--bpm must be between 0 and 300 (0 disables timing)")
 
 
 def finalize_args(args):
@@ -2699,7 +2699,7 @@ def finalize_args(args):
         args.trail = True
     validate_numeric_args(args)
     if args.effect == "image" and not args.image:
-        raise SystemExit("o efeito 'image' precisa de --image caminho.jpg")
+        raise SystemExit("the image effect requires --image path.jpg")
     use_gl = args.renderer == "gl" or (args.renderer == "auto" and args.effect in GL_ONLY)
     if use_gl and args.effect in CPU_ONLY:
         raise SystemExit(f"o fundo '{args.effect}' so existe no modo cpu (--renderer cpu)")
@@ -2722,7 +2722,7 @@ def finalize_args(args):
         raise SystemExit(str(e))
 
     if not use_gl and args.monitor_layout == "extended":
-        print("aviso: modo estendido indisponivel em CPU; usando telas independentes", file=sys.stderr)
+        print("warning: extended mode unavailable on CPU; using independent displays", file=sys.stderr)
         args.monitor_layout = "independent"
     if not use_gl:
         args.trail = False
@@ -2730,17 +2730,17 @@ def finalize_args(args):
     if use_gl:
         args.charset_gl = resolve_charset(args.charset)
         if len(args.charset_gl) < 2:
-            raise SystemExit("--charset precisa de pelo menos 1 caractere alem do vazio")
+            raise SystemExit("--charset requires at least one nonblank character")
     else:
         args.charset = CHARSETS.get(args.charset, args.charset) if args.charset else DEFAULT_CHARSET
         if len(args.charset) < 2:
-            raise SystemExit("--charset precisa de pelo menos 2 caracteres")
+            raise SystemExit("--charset requires at least two characters")
         if args.effect == "contour" or args.trail:
             need_numpy("contour/trail (use --no-trail com outro efeito)")
     return use_gl
 
 
-# ---------- mudancas ao vivo: ~/.config/asciiwall/live.conf ----------
+# ---------- mudancas live: ~/.config/asciiwall/live.conf ----------
 def live_conf_path():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "asciiwall", "live.conf")
@@ -2775,7 +2775,7 @@ def pairs_to_tokens(pairs):
             elif normalized in ("off", "0", "false", "nao", "não", "no", "desativado"):
                 tokens.append("--no-trail")
             else:
-                raise ValueError("trail aceita apenas on/off (ou true/false)")
+                raise ValueError("trail accepts only on/off (or true/false)")
             continue
         act = parser._option_string_actions.get(flag)
         if act is None:
@@ -2795,7 +2795,7 @@ def pairs_to_tokens(pairs):
                 }
                 neg = inverse.get(key)
                 if neg is None:
-                    raise ValueError(f"nao ha forma de desativar {key} ao vivo")
+                    raise ValueError(f"cannot disable {key} ao vivo")
                 tokens.append(neg)
             continue
         tokens += [flag, val]
@@ -2808,15 +2808,15 @@ def live_set(items):
     if not items:
         cur = read_live_pairs()
         print(f"arquivo: {path}")
-        print("\n".join(f"  {k}={v}" for k, v in cur) if cur else "  (vazio)")
-        print("\nUso: --set effect=caustics palette=ocean charset=matrix | --set reset")
+        print("\n".join(f"  {k}={v}" for k, v in cur) if cur else "  (empty)")
+        print("\nUsage: --set effect=caustics palette=ocean charset=matrix | --set reset")
         return
     if items == ["reset"]:
         try:
             os.remove(path)
         except OSError:
             pass
-        print("ok: configuracoes salvas apagadas (voltam ao que foi dado na linha de comando)")
+        print("OK: saved settings cleared (command-line defaults restored)")
         return
     new = []
     for it in items:
@@ -2825,7 +2825,7 @@ def live_set(items):
         k, v = it.split("=", 1)
         key = k.strip().lstrip("-").replace("_", "-")
         if key.replace("-", "_") in LIVE_IMMUTABLE:
-            raise SystemExit(f"{key} exige reiniciar o programa; nao e uma opcao ao vivo")
+            raise SystemExit(f"{key} requires an engine restart; not a live option")
         new.append((key, v.strip()))
     merged = dict(read_live_pairs())
     merged.update(dict(new))
@@ -2839,10 +2839,10 @@ def live_set(items):
         raise SystemExit(f"valor invalido: {e}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        f.write("# asciiwall: mudancas ao vivo (apagar com: asciiwall.py --set reset)\n")
+        f.write("# asciiwall: mudancas live (apagar com: asciiwall.py --set reset)\n")
         f.write("".join(f"{k}={v}\n" for k, v in merged.items()))
-    print("ok, salvo: " + " ".join(f"{k}={v}" for k, v in new))
-    print("(se o asciiwall estiver rodando, ele aplica em instantes)")
+    print("OK, saved: " + " ".join(f"{k}={v}" for k, v in new))
+    print("(the running engine will apply these shortly)")
 
 
 def start_live_watch(GLib, use_gl, apply_cb):
@@ -2868,14 +2868,14 @@ def start_live_watch(GLib, use_gl, apply_cb):
             new = parser.parse_args(ORIG_ARGV + tokens)
             new_gl = finalize_args(new)
         except (ValueError, argparse.ArgumentError, SystemExit) as e:
-            print(f"[ao vivo] configuracao invalida, mantendo a atual: {e}", file=sys.stderr)
+            print(f"[live] configuracao invalida, mantendo a atual: {e}", file=sys.stderr)
             return True
         if new_gl != use_gl:
-            print("[ao vivo] trocar entre os modos gpu e cpu exige reiniciar o asciiwall "
+            print("[live] trocar entre os modos gpu e cpu exige reiniciar o asciiwall "
                   "(pkill -f asciiwall.py)", file=sys.stderr)
             return True
         apply_cb(new)
-        print("[ao vivo] aplicado: " + (" ".join(tokens) or "(padrao)"), file=sys.stderr)
+        print("[live] applied: " + (" ".join(tokens) or "(default)"), file=sys.stderr)
         return True
 
     GLib.timeout_add(500, check)
@@ -2893,19 +2893,19 @@ def run_doctor():
     import importlib.util
     import platform
 
-    print("asciiwall - diagnostico")
+    print("asciiwall - diagnostics")
     print(f"Python: {platform.python_version()} ({sys.executable})")
     for module, label in (("gi", "PyGObject"), ("cairo", "PyCairo"), ("numpy", "NumPy")):
         try:
             available = importlib.util.find_spec(module) is not None
         except (ImportError, ValueError):
             available = False
-        print(f"{label}: {'OK' if available else 'ausente'}")
+        print(f"{label}: {'OK' if available else 'missing'}")
 
-    print(f"Sessao: XDG_SESSION_TYPE={os.environ.get('XDG_SESSION_TYPE', '(nao definido)')}")
-    print(f"Desktop: XDG_CURRENT_DESKTOP={os.environ.get('XDG_CURRENT_DESKTOP', '(nao definido)')}")
-    print(f"Wayland: {'definido' if os.environ.get('WAYLAND_DISPLAY') else 'nao definido'}; "
-          f"X11 DISPLAY: {'definido' if os.environ.get('DISPLAY') else 'nao definido'}")
+    print(f"Session: XDG_SESSION_TYPE={os.environ.get('XDG_SESSION_TYPE', '(not set)')}")
+    print(f"Desktop: XDG_CURRENT_DESKTOP={os.environ.get('XDG_CURRENT_DESKTOP', '(not set)')}")
+    print(f"Wayland: {'set' if os.environ.get('WAYLAND_DISPLAY') else 'not set'}; "
+          f"X11 DISPLAY: {'set' if os.environ.get('DISPLAY') else 'not set'}")
 
     try:
         import gi
@@ -2914,21 +2914,21 @@ def run_doctor():
         from gi.repository import Gtk, Gdk
         display = Gdk.Display.get_default()
         print(f"GTK: {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}")
-        print(f"Backend GDK: {type(display).__name__ if display is not None else 'sem display grafico'}")
+        print(f"Backend GDK: {type(display).__name__ if display is not None else 'no graphical display'}")
         try:
             gi.require_version("GtkLayerShell", "0.1")
             from gi.repository import GtkLayerShell
             supported = display is not None and GtkLayerShell.is_supported()
-            print(f"GTK Layer Shell: {'suportado nesta sessao' if supported else 'biblioteca presente, protocolo indisponivel'}")
+            print(f"GTK Layer Shell: {'supported in this session' if supported else 'library present, protocol unavailable'}")
         except (ImportError, ValueError):
-            print("GTK Layer Shell: typelib/biblioteca ausente (opcional)")
+            print("GTK Layer Shell: typelib/library missing (optional)")
     except Exception as exc:
-        print(f"GTK3: falhou ({exc})")
+        print(f"GTK3: failed ({exc})")
 
     for lib in ("GL", "EGL", "GLESv2"):
-        print(f"lib{lib}: {ctypes.util.find_library(lib) or 'nao encontrada'}")
-    print("\nNota: detectar OpenGL nao confirma que a GPU consiga criar um contexto 3.3. "
-          "O teste real acontece ao iniciar um efeito GPU.")
+        print(f"lib{lib}: {ctypes.util.find_library(lib) or 'not found'}")
+    print("\nNote: detecting OpenGL does not confirm that the GPU can create a 3.3 context. "
+          "The actual test occurs when starting a GPU effect.")
 
 
 # Lightweight per-monitor telemetry; no GPU synchronization or frame readback.
@@ -2958,7 +2958,7 @@ def instance_lock():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
-        raise SystemExit("Asciiwall ja esta rodando.")
+        raise SystemExit("AsciiWall is already running.")
     return lock
 
 
@@ -2979,11 +2979,11 @@ def main():
     try:
         tokens = pairs_to_tokens(read_live_pairs())
     except ValueError as e:
-        print(f"aviso: ignorando {live_conf_path()} ({e})", file=sys.stderr)
+        print(f"warning: ignoring {live_conf_path()} ({e})", file=sys.stderr)
         tokens = []
     args = parser.parse_args(ORIG_ARGV + tokens)
     if tokens:
-        print(f"[ao vivo] usando mudancas salvas em {live_conf_path()}: {' '.join(tokens)}", file=sys.stderr)
+        print(f"[live] using saved changes in {live_conf_path()}: {' '.join(tokens)}", file=sys.stderr)
     use_gl = finalize_args(args)
     with instance_lock():
         if use_gl:
