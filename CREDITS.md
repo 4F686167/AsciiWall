@@ -15,3 +15,17 @@ The provenance of individual shader implementations and character ramps, includi
 ## Runtime dependencies
 
 Python, GTK 3, PyGObject, Cairo/Pycairo, NumPy, GTK Layer Shell, Pango and system OpenGL/EGL libraries are installed separately through the distribution package manager. Their respective licenses apply. Fonts are selected from the user's installed fonts. No separate font binaries or JavaScript vendor libraries are included in this distribution.
+
+## Specific upstream acknowledgments
+
+Several character ramps correspond to those in asciify-engine's
+src/studio/characters.ts, including the 70-level character ramp
+attributed upstream to Paul Bourke.
+
+Similarities also exist between GLSL hash functions in AsciiWall
+and asciify-engine. The original MIT notice is retained.
+
+Upstream snapshot reviewed:
+b3eecd025cec6b1a16ac43b6cb09195d1f02ad90
+
+This comparison is not a guarantee of complete source provenance.
