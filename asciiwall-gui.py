@@ -11,7 +11,7 @@ import sys
 import signal
 import gi
 gi.require_version('Gtk','3.0')
-from gi.repository import Gtk, Gdk, GLib, Pango, PangoCairo, GObject
+from gi.repository import Gtk, Gdk, GLib, Pango, GObject
 import asciiwall as engine
 
 SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
@@ -103,22 +103,16 @@ class Panel(Gtk.ApplicationWindow):
  def __init__(self,app):
   super().__init__(application=app,title='Asciiwall Control Center')
   self.set_default_size(920,820)
-  self.proc=None; self.widgets={}; self.baseline={}; self.mouse=None; self.last_mouse=0; self.epoch=time.monotonic(); self.swatches={}
+  self.proc=None; self.widgets={}; self.baseline={}; self.swatches={}
   outer=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10); outer.set_border_width(14); self.add(outer)
   outer.pack_start(Gtk.Label(label='Asciiwall • wallpaper settings',xalign=0),False,False,0)
-  outer.pack_start(Gtk.Label(label='1. Choose a look and test it in the preview.  2. Click Apply and save.\n* Requires restarting the wallpaper. Closing this window does not stop the animation.',xalign=0),False,False,0)
+  outer.pack_start(Gtk.Label(label='1. Choose a look.  2. Click Apply and save.\n* Requires restarting the wallpaper. Closing this window does not stop the animation.',xalign=0),False,False,0)
   book=Gtk.Notebook(); outer.pack_start(book,True,True,0)
   for group, keys in GROUPS.items():
    scroll=Gtk.ScrolledWindow(); scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
    grid=Gtk.Grid(column_spacing=14,row_spacing=9); grid.set_border_width(12); scroll.add(grid); book.append_page(scroll,Gtk.Label(label=group))
    offset=0
    if group=='Visual':
-    self.preview=Gtk.DrawingArea(); self.preview.set_size_request(500,190)
-    self.preview.connect('draw',self.draw_preview)
-    self.preview.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
-    self.preview.connect('motion-notify-event',self.preview_motion)
-    grid.attach(Gtk.Label(label='Illustrative animated preview • move the mouse over it',xalign=0),0,0,3,1)
-    grid.attach(self.preview,0,1,3,1)
     cards=Gtk.Grid(column_spacing=6,row_spacing=6); cards.set_column_homogeneous(True)
     for n,(name,colors) in enumerate(engine.PALETTES.items()):
      button=Gtk.ToggleButton(); box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=2)
@@ -126,7 +120,7 @@ class Panel(Gtk.ApplicationWindow):
      box.pack_start(area,True,True,0); box.pack_start(Gtk.Label(label=name),False,False,0); button.add(box)
      button.connect('clicked',self.pick_palette,name); self.swatches[name]=button
      cards.attach(button,n%4,n//4,1,1)
-    grid.attach(cards,0,2,3,1); offset=3
+    grid.attach(cards,0,0,3,1); offset=1
    if group=='Mouse':
     notice=Gtk.Label(label='In development: Trail, Fluid and Automatic. Temporarily unavailable while we improve visual quality.',xalign=0); notice.set_line_wrap(True); grid.attach(notice,0,0,3,1); offset=1
    for i,key in enumerate(keys.split(),offset):
@@ -166,7 +160,7 @@ class Panel(Gtk.ApplicationWindow):
   self.status=Gtk.Label(xalign=0); self.status.set_line_wrap(True); outer.pack_start(self.status,False,False,0)
   self.reload(); self.show_all()
   self.widgets['palette'].connect('changed',self.sync_palette)
-  self.sync_palette(); GLib.timeout_add(100,self.tick)
+  self.sync_palette()
  def update_performance(self):
   values={k:'—' for k in self.perf_labels}; engines=running_engines()
   values['state']='Running' if engines else 'Stopped'
@@ -200,48 +194,19 @@ class Panel(Gtk.ApplicationWindow):
   try:
    for key,b in self.swatches.items(): b.set_active(key==name)
   finally: self.syncing=False
- def tick(self):
-  if self.preview.get_mapped() and self.is_active(): self.preview.queue_draw()
-  return True
- def preview_motion(self,w,event):
-  self.mouse=(event.x,event.y); self.last_mouse=time.monotonic(); return False
  def draw_swatch(self,w,cr,colors):
-  return self.paint(w,cr,colors,'topographic',0,8,1,False)
- def draw_preview(self,w,cr):
-  v=self.values(); colors=list(engine.PALETTES.get(v['palette'],engine.PALETTES['ocean']))
-  for i,k in enumerate(('color','accent','bg')):
-   if v[k]:
-    try: engine.parse_color(v[k]); colors[i]=v[k]
-    except ValueError: pass
-  return self.paint(w,cr,colors,v['effect'],(time.monotonic()-self.epoch)*float(v['speed']),float(v['font_size']),float(v['opacity']),True)
- def paint(self,w,cr,colors,effect,t,size,opacity,interactive):
   width=w.get_allocated_width(); height=w.get_allocated_height(); ink,accent,bg=map(engine.parse_color,colors)
+  size=8; dx=max(4,size*.65); dy=max(6,size*1.05)
   cr.set_source_rgb(*bg); cr.paint(); cr.select_font_face('monospace'); cr.set_font_size(size)
-  dx=max(4,size*.65); dy=max(6,size*1.05); v=self.values() if interactive else {}; mode=v.get('cursor','off')
-  if interactive:
-   layout=PangoCairo.create_layout(cr); desc=Pango.FontDescription(); desc.set_family(v.get('font') or 'monospace'); desc.set_absolute_size(size*Pango.SCALE); layout.set_font_description(desc)
-   layout.set_text('M',-1); tw,th=layout.get_pixel_size(); dx=max(1,tw); dy=max(1,th)
   for j in range(int(height/dy)):
    for i in range(int(width/dx)):
-    px=i*dx; py=j*dy; x=px/max(width,1)*12; y=py/max(height,1)*6; m=0
-    if interactive and self.mouse and mode!='off':
-     r=max(1,float(v['trail_radius'])); d=math.hypot(px-self.mouse[0],py-self.mouse[1]); m=math.exp(-2*(d/r)**2)*math.exp(-(time.monotonic()-self.last_mouse)/max(.05,0.4))
-     if mode=='fluid': x+=.3*m*math.sin(d*.12); y+=.3*m*math.cos(d*.12)
-    z=math.sin(x*.8+math.sin(y+t*.3)*1.5)+math.cos(y*1.3+x*.35-t*.2)
-    if effect=='ribbon': z=math.sin(y*2+2*math.sin(x*.6+t*.3))
-    elif effect=='zine': z=math.sin(x*5+y*5+t*.4)*math.cos(x*2-y*3)
-    elif effect in ('mesh','field','interference'): z=math.sin(x*2+t)*math.cos(y*2-t*.4)
-    elif effect in ('ripple','halo','shockwave'): z=math.sin(math.hypot(x-6,y-3)*4-t)
-    elif effect in ('rain','cascade','stars','constellation'): z=math.sin(i*12.9898+j*78.233+t*.5)
-    a=abs(math.sin(z*3.4))**5 if effect in ('topographic','contour') else abs(z)/2
-    if mode in ('trail','lantern','auto'): a=min(1,a+m*.7)
+    px=i*dx; py=j*dy; x=px/max(width,1)*12; y=py/max(height,1)*6
+    z=math.sin(x*.8+math.sin(y)*1.5)+math.cos(y*1.3+x*.35)
+    a=abs(math.sin(z*3.4))**5
     if a<.08: continue
-    c=accent if a>.82 else ink; cr.set_source_rgba(*c,min(1,a)*opacity); 
+    c=accent if a>.82 else ink; cr.set_source_rgba(*c,min(1,a))
     glyph='.:+*#@'[min(5,int(a*6))]
-    if interactive:
-     cr.move_to(px,py); layout.set_text(glyph,-1); PangoCairo.show_layout(cr,layout)
-    else:
-     cr.move_to(px,py+size); cr.show_text(glyph)
+    cr.move_to(px,py+size); cr.show_text(glyph)
   return False
  def values(self):
   return {k: (w.entry.get_text() if k=='font' else w.get_active_id() if isinstance(w,ChoiceButton) else ('on' if w.get_active() else 'off') if isinstance(w,Gtk.CheckButton) else str(w.get_value()) if isinstance(w,Gtk.Scale) else w.get_text()) for k,w in self.widgets.items()}
