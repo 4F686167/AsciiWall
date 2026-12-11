@@ -25,7 +25,7 @@ attributed upstream to Paul Bourke.
 Similarities also exist between GLSL hash functions in AsciiWall
 and asciify-engine. The original MIT notice is retained.
 
-Upstream snapshot reviewed:
+Upstream archive used for the character, palette and Blue Noise adaptations (including the latest supplied archive):
 b3eecd025cec6b1a16ac43b6cb09195d1f02ad90
 
 This comparison is not a guarantee of complete source provenance.

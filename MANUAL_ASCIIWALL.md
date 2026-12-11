@@ -29,13 +29,13 @@ Palettes: amber, crimson, ember, forest, graphite, lavender, mint, mono, ocean, 
 
 ## Control Center
 
-The five tabs are Appearance, Colors, Interaction, Settings and Performance. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. No fonts are installed automatically.
+The five tabs are Appearance, Colors, Interaction, Settings and Performance. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. Missing recommended fonts are marked Not installed. Run `bash install.sh --fonts-only --dry-run` to check them or `bash install.sh --fonts-only` to install them with confirmation. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage.
 
-Mouse options exposed in the GUI are Flashlight (`lantern`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
+Mouse options exposed in the GUI are Flashlight (`lantern`), Ripple (`ripple`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
 
 ## Monitors and performance
 
-Choose Independent, Extended or Primary only under System, then restart. Extended GPU rendering uses shared coordinates and timing, without a single oversized framebuffer. Mixed display scales may cause discontinuities. Physical monitor changes require a restart.
+Choose Independent, Extended or Primary under Settings, then restart. Extended GPU rendering uses shared coordinates and timing, without a single oversized framebuffer. Mixed display scales may cause discontinuities. Physical monitor changes require a restart.
 
 Performance shows rendered FPS, CPU-side draw time, renderer, monitor samples, CPU and RAM. It refreshes every second. Rendered FPS is not compositor presentation FPS; draw time is not actual GPU execution time. Reduce FPS or increase font size if performance is poor. Example: `python3 asciiwall.py --renderer gl --effect ribbon --fps 30 --font-size 16`.
 

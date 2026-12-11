@@ -2862,7 +2862,7 @@ def build_parser():
     p.add_argument("--palette", choices=sorted(PALETTES), default="violet",
                    help="built-in palettes (--color/--accent/--bg override them)")
     p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "ripple", "off"], default="lantern",
-                   help="mouse response (GL): trail, fluid, lantern; auto uses the effect default")
+                   help="mouse response (GL): trail, fluid, lantern, ripple; auto uses the effect default")
     p.add_argument("--finish", choices=FINISHES, default="legacy", help="GPU drawing style; legacy respects --mark")
     p.add_argument("--finish-intensity", type=float, default=1.0, help="GPU finish strength (0 to 1)")
     p.add_argument("--finish-mix", choices=["off", "bayer", "blue-noise"], default="off", help="Optional GPU dithering overlay")
@@ -2966,7 +2966,10 @@ LIVE_IMMUTABLE = {"monitor_layout", "renderer", "no_layer", "monitor", "pointer"
 def print_catalog():
     print("GPU effects:  " + ", ".join(PRESETS))
     print("CPU effects:  contour, rain, wave, stars, image")
-    print("Cursor:        auto, trail, fluid, lantern, off")
+    print("Cursor:        auto, trail, fluid, lantern, ripple, off")
+    print("Finishes:      " + ", ".join(FINISHES))
+    print("Gradients:     off, " + ", ".join(sorted(GRADIENT_PALETTES)))
+    print("Dither overlay: off, bayer, blue-noise")
     print("Palettes:       " + ", ".join(sorted(PALETTES)))
     print("Characters:")
     for name in sorted(CHARSETS):

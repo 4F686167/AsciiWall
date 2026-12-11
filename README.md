@@ -4,7 +4,7 @@ A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, 
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Experimental alpha
+**Development status:** Experimental alpha — v0.2.0-alpha candidate
 
 ## AI-generated development
 
@@ -125,6 +125,7 @@ Changes to monitor layout or physical display configuration require an engine re
 The currently available interaction modes are:
 
 - **Flashlight:** highlights the animated wallpaper around the cursor.
+- **Ripple:** local waves around the cursor (GPU).
 - **Disabled:** disables cursor interaction.
 
 Trail, Fluid and Automatic interaction modes are temporarily unavailable while their visual quality and performance are being improved.
@@ -135,18 +136,7 @@ CPU-rendered effects do not currently support mouse interaction.
 
 The Control Center detects installed monospace fonts and allows custom font selection.
 
-Recommended fonts include:
-
-- JetBrains Mono
-- Fira Code
-- IBM Plex Mono
-- Source Code Pro
-- Cascadia Mono
-- Hack
-- Iosevka
-- DejaVu Sans Mono
-
-Fonts are not installed automatically.
+Recommended fonts are JetBrains Mono, Hack, Liberation Mono, DejaVu Sans Mono, Noto Sans Mono, Noto Sans CJK JP and Noto Sans Symbols 2. Missing recommended families are marked **Not installed** in the chooser. Fonts are optional; the installer asks before installing them from distribution repositories. Use `bash install.sh --fonts-only --dry-run` to check availability or `bash install.sh --fonts-only` to install missing families. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage. Non-Fedora package mappings remain unverified.
 
 ## Performance
 
@@ -292,7 +282,3 @@ The Colors tab contains static standard palette cards and five-stop gradient swa
 ### Color selection
 
 Selecting a Standard palette disables the gradient. Selecting a Gradient palette overrides primary and accent colors; a custom background still applies. Custom color fields remain saved when switching palettes. Palette previews are static.
-
-### Optional recommended fonts
-
-The font chooser marks missing recommended families as Not installed. Installed names use their own font as a static preview. Run `bash install.sh --fonts-only` to check and optionally install recommended fonts from distribution repositories; add `--dry-run` to preview without changes. Reopen the Control Center after installing fonts. Package availability varies by distribution. Font family availability does not guarantee coverage of every character. Custom font names remain supported.

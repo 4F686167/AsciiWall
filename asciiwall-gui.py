@@ -49,7 +49,7 @@ def effect_label(effect):
  else: backend='CPU/GPU — Auto: CPU'
  return f'[{backend}] {name}'
 
-HELP['effect']='GPU: recommended for smooth animation. CPU: may lag. Contour supports both; Automatic uses CPU. For GPU Contour, select GPU — OpenGL in System. Switching renderers requires a restart.'
+HELP['effect']='GPU: recommended for smooth animation. CPU: may lag. Contour supports both; Automatic uses CPU. For GPU Contour, select GPU — OpenGL in Settings. Switching renderers requires a restart.'
 
 SLIDERS = {'finish_intensity':(0,1,.05), 'mix_amount':(0,1,.05), 'font_size':(6,32,1), 'speed':(0,3,.1), 'opacity':(0,1,.05), 'quiet':(0,1,.05), 'density':(0,1,.05), 'trail_radius':(10,250,5), 'trail_fade':(.05,2,.05), 'warp':(0,10,.1)}
 
@@ -61,7 +61,9 @@ def running_engines():
    if entry.stat().st_uid != os.getuid(): continue
    argv=(entry/'cmdline').read_bytes().decode(errors='surrogateescape').strip('\0').split('\0')
    if len(argv)<2 or not Path(argv[0]).name.startswith('python'): continue
-   if Path(argv[1]).name != SCRIPT.name: continue
+   script_path=Path(argv[1])
+   if not script_path.is_absolute(): script_path=(entry/'cwd').resolve()/script_path
+   if script_path.resolve()!=SCRIPT: continue
    if any(x in argv[2:] for x in ('--set','--list','--doctor','--help','-h')): continue
    if (entry/'stat').read_text().rsplit(')',1)[1].split()[0]=='Z': continue
    out[int(entry.name)]=argv[2:]
