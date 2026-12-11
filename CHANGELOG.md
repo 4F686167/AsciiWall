@@ -29,3 +29,8 @@ Earlier version numbering and detailed historical test claims are not independen
 - Add independent plain, chars, hybrid, grain, grad, Bayer and dots finishes; legacy is the default.
 - Add 20 optional five-stop GPU palettes from asciify-engine.
 - Keep existing effects and CPU rendering unchanged.
+
+
+## Experimental finish controls
+
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Details. GPU execution and performance require local testing.

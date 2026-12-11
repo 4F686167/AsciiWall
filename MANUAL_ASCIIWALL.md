@@ -83,3 +83,8 @@ The experimental KDE Native plugin is not included. The current package is alpha
 ## Experimental GPU finishes
 
 Choose Finish and Gradient palette in Visual, or use `--set finish=bayer gradient=wrapped-sunset`. Available finishes: legacy, plain, chars, hybrid, grain, grad, bayer, dots. Legacy respects the existing mark option. Gradient off restores the standard palette. Gradient overrides ink/accent; custom background remains available. CPU effects ignore both settings. Restart the engine once after installing this update.
+
+
+## Experimental finish controls
+
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Details. GPU execution and performance require local testing.

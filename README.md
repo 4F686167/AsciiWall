@@ -280,3 +280,8 @@ Features, performance and compatibility may change in future releases.
 ## Experimental GPU finishes
 
 Independent display finishes and optional five-stop gradient palettes are available in the Visual tab. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient wrapped-sunset`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
+
+
+## Experimental finish controls
+
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Details. GPU execution and performance require local testing.

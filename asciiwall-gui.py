@@ -18,7 +18,7 @@ SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 PARSER = engine.build_parser()
 ACTIONS = {a.dest:a for a in PARSER._actions if a.option_strings}
 GROUPS = {
- 'Visual': 'effect finish gradient palette font font_size speed opacity color accent bg',
+ 'Visual': 'effect finish finish_intensity finish_mix mix_amount gradient palette font font_size speed opacity color accent bg',
  'Details': 'charset mark texture quiet bpm density word',
  'Mouse': 'cursor trail_radius pointer',
  'Advanced': 'seed style spacing line_width glow min_level glow_radius scale image color_mode rain_chars shimmer invert',
@@ -35,7 +35,10 @@ HELP.update({'finish':'Independent GPU drawing style. Legacy preserves the exist
 NAMES['monitor_layout']='Monitor layout'
 CHOICES['monitor_layout']={'independent':'Independent','extended':'Extended — GPU','primary':'Primary only'}
 HELP['monitor_layout']='Extended: continuous GPU field (except Field); restart required. CPU: use Independent or Primary only.'
-HELP['cursor']='Flashlight illuminates the GPU background; CPU effects do not support interaction in this version.'
+HELP['cursor']='Flashlight illuminates the background; Ripple distorts the field around the pointer. GPU only.'
+CHOICES['cursor']['ripple']='Ripple — local waves'
+NAMES.update({'finish_intensity':'Finish intensity','finish_mix':'Dither overlay','mix_amount':'Overlay intensity'})
+HELP.update({'finish_intensity':'Blend the selected finish with the smooth field. Legacy is unchanged.','finish_mix':'Optional Bayer or Blue Noise overlay.','mix_amount':'Blend strength of the optional overlay.'})
 HELP['stats']='Shows diagnostics in the terminal. The Performance tab works even when this option is off.'
 EFFECT_LABELS={'topographic':'Topographic — terrain','ribbon':'Ribbon — flowing ribbons','zine':'Zine — halftone','contour':'Contour — contour lines','rain':'Rain — ASCII rain','wave':'Wave — waves','stars':'Stars — starfield','image':'Image — custom image','aurora':'Aurora — lights','fluid':'Fluid — flow','caustics':'Caustics — reflections','halo':'Halo — rings','ripple':'Ripple — ripples','mesh':'Mesh — grid','field':'Field — text field'}
 
@@ -49,7 +52,7 @@ def effect_label(effect):
 
 HELP['effect']='GPU: recommended for smooth animation. CPU: may lag. Contour supports both; Automatic uses CPU. For GPU Contour, select GPU — OpenGL in System. Switching renderers requires a restart.'
 
-SLIDERS = {'font_size':(6,32,1), 'speed':(0,3,.1), 'opacity':(0,1,.05), 'quiet':(0,1,.05), 'density':(0,1,.05), 'trail_radius':(10,250,5), 'trail_fade':(.05,2,.05), 'warp':(0,10,.1)}
+SLIDERS = {'finish_intensity':(0,1,.05), 'mix_amount':(0,1,.05), 'font_size':(6,32,1), 'speed':(0,3,.1), 'opacity':(0,1,.05), 'quiet':(0,1,.05), 'density':(0,1,.05), 'trail_radius':(10,250,5), 'trail_fade':(.05,2,.05), 'warp':(0,10,.1)}
 
 def running_engines():
  out={}
@@ -134,8 +137,12 @@ class Panel(Gtk.ApplicationWindow):
      installed={f.get_name() for f in self.get_pango_context().list_families() if f.is_monospace()}
      for name in ['monospace']+[f for f in preferred[1:] if f in installed]+sorted(installed-set(preferred),key=str.casefold): w.append(name,name)
      w.entry.set_placeholder_text('Installed or custom font')
+    elif key=='charset':
+     w=ChoiceButton(editable=True)
+     for name in sorted(engine.CHARSETS): w.append(name,name)
+     w.entry.set_placeholder_text('Default or custom characters')
     elif a.choices:
-     w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v)))) for v in a.choices if key!='cursor' or v in ('lantern','off')]
+     w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v)))) for v in a.choices if key!='cursor' or v in ('lantern','ripple','off')]
     elif key in SLIDERS:
      lo,hi,step=SLIDERS[key]; w=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,lo,hi,step); w.set_digits(2 if step<.1 else 1); w.set_value_pos(Gtk.PositionType.RIGHT)
     elif isinstance(a.default,bool): w=Gtk.CheckButton(label='Enabled')
@@ -211,14 +218,14 @@ class Panel(Gtk.ApplicationWindow):
     cr.move_to(px,py+size); cr.show_text(glyph)
   return False
  def values(self):
-  return {k: (w.entry.get_text() if k=='font' else w.get_active_id() if isinstance(w,ChoiceButton) else ('on' if w.get_active() else 'off') if isinstance(w,Gtk.CheckButton) else str(w.get_value()) if isinstance(w,Gtk.Scale) else w.get_text()) for k,w in self.widgets.items()}
+  return {k: (w.entry.get_text() if k in ('font','charset') else w.get_active_id() if isinstance(w,ChoiceButton) else ('on' if w.get_active() else 'off') if isinstance(w,Gtk.CheckButton) else str(w.get_value()) if isinstance(w,Gtk.Scale) else w.get_text()) for k,w in self.widgets.items()}
  def reload(self,*_):
   try: args=PARSER.parse_args(next(iter(running_engines().values()),[])+engine.pairs_to_tokens(engine.read_live_pairs()))
   except (ValueError,SystemExit,argparse.ArgumentError) as e: self.status.set_text('Invalid configuration: '+str(e)); return
   for k,w in self.widgets.items():
    v=getattr(args,k)
-   if k=='cursor' and v not in ('lantern','off'): v='lantern'
-   if k=='font': w.entry.set_text(str(v or 'monospace'))
+   if k=='cursor' and v not in ('lantern','ripple','off'): v='lantern'
+   if k in ('font','charset'): w.entry.set_text(str(v or ('monospace' if k=='font' else '')))
    elif isinstance(w,ChoiceButton): w.set_active_id(str(v))
    elif isinstance(w,Gtk.CheckButton): w.set_active(bool(v))
    elif isinstance(w,Gtk.Scale): w.set_value(float(v))
