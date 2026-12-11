@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — font management
+
+- Show unavailable recommended fonts in the chooser and prevent selecting them from the list.
+- Offer optional distribution font installation and a read-only dry run.
+- Keep the rendering engine unchanged.
+
 ## Unreleased — repository cleanup
 
 - Consolidate distribution installers into one script, retaining Fedora and Arch dependency lists and adding experimental APT, Zypper and XBPS branches.
@@ -33,4 +39,20 @@ Earlier version numbering and detailed historical test claims are not independen
 
 ## Experimental finish controls
 
-Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Details. GPU execution and performance require local testing.
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
+
+## Development V3 — Control Center
+
+- Separate color settings into a Colors tab with static gradient cards.
+- Group character sets and show static glyph samples.
+- Add contextual finish and mouse descriptions and disable inapplicable controls.
+- Preserve engine code and configuration format.
+- Python syntax checked; GTK runtime validation pending.
+
+## Development V4.1 — UI polish
+
+- Consolidate the interface into five tabs with expandable advanced settings.
+- Split Colors into Standard, Gradient and Custom pages; remove redundant selectors and the gradient Off card.
+- Highlight the selected palette, normalize WCAG labels and simplify success messages.
+- Use a smaller default window and scrollable performance page.
+- Preserve the engine and configuration format.

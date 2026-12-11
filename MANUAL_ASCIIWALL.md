@@ -29,7 +29,7 @@ Palettes: amber, crimson, ember, forest, graphite, lavender, mint, mono, ocean, 
 
 ## Control Center
 
-The six tabs are Visual, Details, Mouse, Advanced, System and Performance. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. No fonts are installed automatically.
+The five tabs are Appearance, Colors, Interaction, Settings and Performance. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. No fonts are installed automatically.
 
 Mouse options exposed in the GUI are Flashlight (`lantern`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
 
@@ -82,9 +82,21 @@ The experimental KDE Native plugin is not included. The current package is alpha
 
 ## Experimental GPU finishes
 
-Choose Finish and Gradient palette in Visual, or use `--set finish=bayer gradient=wrapped-sunset`. Available finishes: legacy, plain, chars, hybrid, grain, grad, bayer, dots. Legacy respects the existing mark option. Gradient off restores the standard palette. Gradient overrides ink/accent; custom background remains available. CPU effects ignore both settings. Restart the engine once after installing this update.
+Choose Finish in Appearance and a gradient card in Colors → Gradient, or use `--set finish=bayer gradient=wrapped-sunset`. Available finishes: legacy, plain, chars, hybrid, grain, grad, bayer, dots. Legacy respects the existing mark option. Gradient off restores the standard palette. Gradient overrides ink/accent; custom background remains available. CPU effects ignore both settings. Restart the engine once after installing this update.
 
 
 ## Experimental finish controls
 
-Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Details. GPU execution and performance require local testing.
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
+
+### Control Center interface update
+
+The Colors tab contains static standard palette cards and five-stop gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
+
+### Color selection
+
+Selecting a Standard palette disables the gradient. Selecting a Gradient palette overrides primary and accent colors; a custom background still applies. Custom color fields remain saved when switching palettes. Palette previews are static.
+
+### Optional recommended fonts
+
+The font chooser marks missing recommended families as Not installed. Installed names use their own font as a static preview. Run `bash install.sh --fonts-only` to check and optionally install recommended fonts from distribution repositories; add `--dry-run` to preview without changes. Reopen the Control Center after installing fonts. Package availability varies by distribution. Font family availability does not guarantee coverage of every character. Custom font names remain supported.

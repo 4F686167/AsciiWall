@@ -74,13 +74,12 @@ The Control Center and wallpaper engine do not require root privileges.
 
 ## Control Center
 
-The graphical interface provides six configuration tabs:
+The graphical interface provides five tabs:
 
-- **Visual:** effects, palettes, fonts and appearance.
-- **Details:** advanced visual customization.
-- **Mouse:** cursor interaction and flashlight settings.
-- **Advanced:** rendering and animation parameters.
-- **System:** renderer and monitor configuration.
+- **Appearance:** effects, finishes, characters, fonts and expandable advanced controls.
+- **Colors:** Standard, Gradient and Custom color pages.
+- **Interaction:** cursor effects and advanced mouse controls.
+- **Settings:** renderer, monitors, FPS and advanced engine settings.
 - **Performance:** real-time engine statistics.
 
 Most visual settings can be applied without restarting the wallpaper.
@@ -279,9 +278,21 @@ Features, performance and compatibility may change in future releases.
 
 ## Experimental GPU finishes
 
-Independent display finishes and optional five-stop gradient palettes are available in the Visual tab. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient wrapped-sunset`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
+Independent display finishes and optional five-stop gradient palettes are available in the Appearance and Colors tabs, respectively. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient wrapped-sunset`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
 
 
 ## Experimental finish controls
 
-Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Details. GPU execution and performance require local testing.
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
+
+### Control Center interface update
+
+The Colors tab contains static standard palette cards and five-stop gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
+
+### Color selection
+
+Selecting a Standard palette disables the gradient. Selecting a Gradient palette overrides primary and accent colors; a custom background still applies. Custom color fields remain saved when switching palettes. Palette previews are static.
+
+### Optional recommended fonts
+
+The font chooser marks missing recommended families as Not installed. Installed names use their own font as a static preview. Run `bash install.sh --fonts-only` to check and optionally install recommended fonts from distribution repositories; add `--dry-run` to preview without changes. Reopen the Control Center after installing fonts. Package availability varies by distribution. Font family availability does not guarantee coverage of every character. Custom font names remain supported.
