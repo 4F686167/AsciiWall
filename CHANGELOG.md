@@ -23,3 +23,9 @@ Earlier version numbering and detailed historical test claims are not independen
 - Allow installer dry-run as root without installing anything; real installation still requires a normal user.
 - Verify parser defaults, palette and character tables, shader strings and unchanged GUI against the preceding cleanup archive.
 - Simulate all five package-manager branches; package availability and actual installation remain unverified.
+
+## Experimental GPU finishes
+
+- Add independent plain, chars, hybrid, grain, grad, Bayer and dots finishes; legacy is the default.
+- Add 20 optional five-stop GPU palettes from asciify-engine.
+- Keep existing effects and CPU rendering unchanged.

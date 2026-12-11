@@ -1315,6 +1315,9 @@ PALETTES = {  # (tinta, destaque, fundo)
     "lavender": ("#c69af4", "#f4e3ff", "#10091a"),
 }
 
+FINISHES = ("legacy", "plain", "chars", "hybrid", "grain", "grad", "bayer", "dots")
+GRADIENT_PALETTES = {'thermal-violet': ('#1a1a1c', '#4d44c4', '#6aa0b0', '#5d851e', '#d2f5ea'), 'thermal-lime': ('#1a1a1c', '#357a1c', '#e63c28', '#5e6cff', '#8cf2f6'), 'thermal-prism': ('#1a1a1c', '#c9431e', '#269a57', '#2596f3', '#dcf6ff'), 'wrapped-hyper': ('#080710', '#4321c8', '#ff2a85', '#1ed760', '#f7ff6b'), 'wrapped-sunset': ('#120711', '#991862', '#ff3b30', '#ff9f1c', '#fff4d6'), 'wrapped-cyan': ('#050a14', '#16347a', '#00d4ff', '#cdf564', '#f0fff4'), 'wrapped-aura': ('#0d0816', '#5e35b1', '#ff5ea8', '#ff9966', '#ffefc4'), 'wrapped-acid': ('#07080a', '#1638f5', '#f02997', '#1ed760', '#f4f7ec'), 'wrapped-solar': ('#0b090a', '#4c1dff', '#ff4f17', '#ffcb2e', '#fff8e6'), 'aurora': ('#0c1630', '#2563eb', '#8b5cf6', '#c4b5fd', '#e0f2fe'), 'ember': ('#1c0c07', '#c2410c', '#f97316', '#fbbf24', '#fff7ed'), 'cobalt': ('#071326', '#0369a1', '#38bdf8', '#93c5fd', '#f0f9ff'), 'cyanotype': ('#061124', '#10346e', '#2d76d6', '#8ec7fa', '#f0f7ff'), 'riso-vermilion': ('#140907', '#7a190e', '#e8481e', '#f5ac6e', '#fcf3e8'), 'phosphor': ('#040906', '#0b381e', '#17a354', '#69ff9f', '#e8fff0'), 'editorial-ink': ('#f4f1ea', '#d6cfc2', '#8f887b', '#383530', '#121110'), 'wcag-cobalt': ('#0a0b0f', '#0529b2', '#5b92fd', '#e89906', '#fefcfd'), 'wcag-amber': ('#0a0b0f', '#4d20c1', '#ae3b11', '#fc9e0b', '#f6fefe'), 'wcag-teal': ('#0a0b0f', '#104d81', '#2f9ffa', '#fa950e', '#e9fdfe'), 'wcag-paper': ('#f5f2eb', '#8f90fe', '#1c25c2', '#c34808', '#121217')}
+
 PRESETS = ["fluid", "swell", "drift", "halo", "caustics", "contour", "ripple", "mesh",
            "interference", "constellation", "cascade", "estuary", "capillary", "shockwave",
            "aurora", "topographic", "ribbon", "zine", "field"]
@@ -1850,6 +1853,9 @@ uniform sampler2D uAtlas;
 uniform vec2  uRes;       // pixels do framebuffer
 uniform vec2  uCell;      // pixels por celula
 uniform vec2  uGrid;
+uniform int uFinish;
+uniform int uGradient;
+uniform vec3 uStop0, uStop1, uStop2, uStop3, uStop4;
 uniform int   uMark;      // 0 caractere, 1 ponto
 uniform int   uTexture;   // 0 degrade, 1 letras
 uniform int   uN;         // niveis do degrade
@@ -1864,6 +1870,19 @@ out vec4 oColor;
 
 float hash21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
+vec3 gradientInk(float t){
+  float x = clamp(t, 0.0, 1.0)*4.0;
+  if(x < 1.0) return mix(uStop0,uStop1,x);
+  if(x < 2.0) return mix(uStop1,uStop2,x-1.0);
+  if(x < 3.0) return mix(uStop2,uStop3,x-2.0);
+  return mix(uStop3,uStop4,x-3.0);
+}
+float bayer4(ivec2 p){
+  int x=p.x & 3, y=p.y & 3;
+  int a=((x & 1) ^ (y & 1))*2+(y & 1);
+  int b=(((x >> 1) & 1) ^ ((y >> 1) & 1))*2+((y >> 1) & 1);
+  return (float(a*4+b)+0.5)/16.0;
+}
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);          // pixels, topo = 0
   vec2 gridPx = uGrid * uCell;
@@ -1874,16 +1893,24 @@ void main(){
     float tone = f.r;
     vec3 ink = mix(uInk, uAccent, f.g);
     float gt = texture(uField, vec2(p.x / gridPx.x, 1.0 - p.y / gridPx.y)).r;   // tom suavizado -> glow
+    if(uGradient == 1) ink = gradientInk(tone);
     col += ink * pow(gt, 1.6) * uGlow;
 
     ivec2 cs = ivec2(uCell);
     ivec2 lp = clamp(ivec2(floor(p - vec2(c) * uCell)), ivec2(0), cs - 1);
     float cov = 0.0, al = 1.0;
-    if (uMark == 1){
+    if (uFinish == 7 || (uFinish == 0 && uMark == 1)){
       vec2 d = (vec2(lp) + 0.5) - 0.5 * uCell;
       float rad = 0.5 * min(uCell.x, uCell.y) * sqrt(tone) * 0.95;
       cov = 1.0 - smoothstep(rad - 0.7, rad + 0.7, length(d));
       if (tone < 0.04) cov = 0.0;
+    } else if (uFinish == 1 || uFinish == 5){
+      cov = gt;
+      if(uFinish == 5 && uGradient == 1) ink = gradientInk(gt);
+    } else if (uFinish == 4){
+      cov = clamp(gt + (hash21(floor(p))-0.5)*0.35,0.0,1.0);
+    } else if (uFinish == 6){
+      cov = step(bayer4(ivec2(p)),gt);
     } else if (uTexture == 1){
       int li = int(floor(hash21(vec2(c)) * float(uNL)));
       li = clamp(li, 0, uNL - 1);
@@ -1895,7 +1922,8 @@ void main(){
       if (idx > 0) cov = texelFetch(uAtlas, ivec2(idx * cs.x + lp.x, lp.y), 0).r;
       al = 0.5 + 0.5 * tone;
     }
-    col = mix(col, ink, clamp(cov * al * uOpacity, 0.0, 1.0));
+    if(uFinish == 3) cov = max(cov * al, gt * 0.35);
+    col = mix(col, ink, clamp(cov * (uFinish == 3 ? 1.0 : al) * uOpacity, 0.0, 1.0));
   }
   oColor = vec4(col, 1.0);
 }
@@ -2079,6 +2107,11 @@ class GLRenderer:
         gl.glUniform2f(self._loc(d, "uRes"), float(self.w_px), float(self.h_px))
         gl.glUniform2f(self._loc(d, "uCell"), float(self.cw), float(self.ch))
         gl.glUniform2f(self._loc(d, "uGrid"), float(self.cols), float(self.rows))
+        gl.glUniform1i(self._loc(d, "uFinish"), FINISHES.index(cfg["finish"]))
+        gl.glUniform1i(self._loc(d, "uGradient"), int(cfg["gradient"] is not None))
+        if cfg["gradient"] is not None:
+            for i, color in enumerate(cfg["gradient"]):
+                gl.glUniform3f(self._loc(d, "uStop" + str(i)), *color)
         gl.glUniform1i(self._loc(d, "uMark"), 1 if cfg["mark"] == "dot" else 0)
         gl.glUniform1i(self._loc(d, "uTexture"), 1 if cfg["texture"] == "letters" else 0)
         gl.glUniform1i(self._loc(d, "uN"), len(self.ramp))
@@ -2269,6 +2302,7 @@ def make_gl_cfg(args):
     return dict(
         preset=args.effect, cursor=pick_cursor(args),
         charset=args.charset_gl, mark=args.mark, texture=args.texture,
+        finish=args.finish, gradient=args.gradient_rgb,
         ink=args.rgb, accent=args.accent_rgb, bg=args.bg_rgb,
         glow=0.8 * args.glow, opacity=max(0.0, min(1.0, args.opacity)),
         speed=args.speed, bpm=max(0.0, min(300.0, args.bpm)), quiet=max(0.0, min(1.0, args.quiet)),
@@ -2563,6 +2597,8 @@ def build_parser():
                    help="built-in palettes (--color/--accent/--bg override them)")
     p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "off"], default="lantern",
                    help="mouse response (GL): trail, fluid, lantern; auto uses the effect default")
+    p.add_argument("--finish", choices=FINISHES, default="legacy", help="GPU drawing style; legacy respects --mark")
+    p.add_argument("--gradient", choices=["off", *sorted(GRADIENT_PALETTES)], default="off", help="GPU five-stop color ramp; overrides ink and accent")
     p.add_argument("--mark", choices=["glyph", "dot"], default="glyph",
                    help="GL: characters or halftone dots")
     p.add_argument("--texture", choices=["ramp", "letters"], default="ramp",
@@ -2708,6 +2744,9 @@ def finalize_args(args):
 
     pal_ink, pal_accent, pal_bg = PALETTES[args.palette]
     try:
+        args.gradient_rgb = tuple(map(parse_color, GRADIENT_PALETTES[args.gradient])) if use_gl and args.gradient != "off" else None
+        if args.gradient_rgb is not None and not args.bg:
+            pal_bg = GRADIENT_PALETTES[args.gradient][0]
         args.rgb = parse_color(args.color or pal_ink)
         args.bg_rgb = parse_color(args.bg or pal_bg)
         if args.accent:

@@ -276,3 +276,7 @@ See [CREDITS.md](CREDITS.md) for additional attribution.
 AsciiWall is an experimental project under active development. AI-generated code may contain defects; review it before use.
 
 Features, performance and compatibility may change in future releases.
+
+## Experimental GPU finishes
+
+Independent display finishes and optional five-stop gradient palettes are available in the Visual tab. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient wrapped-sunset`. Defaults preserve the previous rendering. These features are experimental and GPU-only.

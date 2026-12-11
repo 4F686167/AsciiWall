@@ -79,3 +79,7 @@ Fedora KDE Plasma Wayland is the user-tested environment. Standalone windows may
 - Autostart failure: check absolute paths and desktop entry settings.
 
 The experimental KDE Native plugin is not included. The current package is alpha software.
+
+## Experimental GPU finishes
+
+Choose Finish and Gradient palette in Visual, or use `--set finish=bayer gradient=wrapped-sunset`. Available finishes: legacy, plain, chars, hybrid, grain, grad, bayer, dots. Legacy respects the existing mark option. Gradient off restores the standard palette. Gradient overrides ink/accent; custom background remains available. CPU effects ignore both settings. Restart the engine once after installing this update.

@@ -29,3 +29,7 @@ Upstream snapshot reviewed:
 b3eecd025cec6b1a16ac43b6cb09195d1f02ad90
 
 This comparison is not a guarantee of complete source provenance.
+
+## Experimental finishes update
+
+The five-stop palette values are adapted from asciify-engine `src/kit/shader-palettes.ts` (MIT, Copyright (c) 2026 ayangabryl). The new display shader branches are AI-generated implementations inspired by upstream finish concepts, not a pixel-identical port. No new third-party assets are bundled.
