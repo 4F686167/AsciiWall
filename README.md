@@ -8,7 +8,7 @@ AsciiWall transforms your desktop into a customizable, animated ASCII environmen
 
 ## AI-generated development
 
-All development of AsciiWall was carried out using ChatGPT, under the direction of 4F686167, who defined the requirements, tested the software and provided feedback. The code and documentation were generated and revised using AI rather than manually authored by the maintainer. This does not imply that all material is original or free of third-party rights.
+All development of AsciiWall was carried out using artificial intelligence (AI) tools, under the direction of 4F686167, who defined the requirements, tested the software and provided feedback. The code and documentation were generated and revised using AI rather than manually authored by the maintainer. This does not imply that all material is original or free of third-party rights.
 
 The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciify-engine) by ayangabryl. It is independent and is not an official port or endorsed by the upstream author. See [CREDITS.md](CREDITS.md) for attribution and provenance limitations.
 

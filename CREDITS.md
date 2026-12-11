@@ -2,7 +2,7 @@
 
 ## AI-generated development
 
-All development of AsciiWall was carried out using ChatGPT under the direction of 4F686167, the project maintainer. The maintainer defined requirements, tested the software and provided feedback. Code and documentation were generated and revised using AI. No claim of independent authorship of all material is made.
+All development of AsciiWall was carried out using artificial intelligence (AI) tools under the direction of 4F686167, the project maintainer. The maintainer defined requirements, tested the software and provided feedback. Code and documentation were generated and revised using AI. No claim of independent authorship of all material is made.
 
 ## Upstream inspiration and attribution
 
