@@ -6,8 +6,8 @@ Renders directly on the desktop background using GTK3 and Cairo.
 Inspired by asciify-engine (asciify.org). See CREDITS.md for attribution and provenance status.
 
 CPU effects: contour | rain | wave | stars | image
-GPU effects: fluid | swell | drift | halo | caustics | contour | ripple | mesh |
-            interference | constellation | cascade | estuary | capillary | shockwave | field
+GPU effects: fluid | drift | halo | caustics | contour | ripple | mesh |
+            interference | constellation | cascade | capillary | field
 Cursor trail: rastro de caracteres/interacao com o campo, conforme o renderizador.
 
 Dependencias: GTK3, PyGObject e PyCairo; NumPy para contour CPU e cursor trail CPU.
@@ -33,6 +33,7 @@ import shutil
 import socket
 import sys
 import time
+import threading
 
 DEFAULT_CHARSET = " .:-=+*#%@"  # do mais vazio ao mais denso
 DEFAULT_RAIN_CHARS = "01abcdefghijklmnopqrstuvwxyz$+-*/=%\"'#&_(),.;:?!\\|{}<>[]^~"
@@ -1547,11 +1548,11 @@ BLUE_NOISE_R8 = base64.b64decode(
 FINISHES = ("legacy", "plain", "chars", "hybrid", "grain", "grad", "bayer", "dots", "blue-noise")
 GRADIENT_PALETTES = {'thermal-violet': ('#1a1a1c', '#4d44c4', '#6aa0b0', '#5d851e', '#d2f5ea'), 'thermal-lime': ('#1a1a1c', '#357a1c', '#e63c28', '#5e6cff', '#8cf2f6'), 'thermal-prism': ('#1a1a1c', '#c9431e', '#269a57', '#2596f3', '#dcf6ff'), 'wrapped-hyper': ('#080710', '#4321c8', '#ff2a85', '#1ed760', '#f7ff6b'), 'wrapped-sunset': ('#120711', '#991862', '#ff3b30', '#ff9f1c', '#fff4d6'), 'wrapped-cyan': ('#050a14', '#16347a', '#00d4ff', '#cdf564', '#f0fff4'), 'wrapped-aura': ('#0d0816', '#5e35b1', '#ff5ea8', '#ff9966', '#ffefc4'), 'wrapped-acid': ('#07080a', '#1638f5', '#f02997', '#1ed760', '#f4f7ec'), 'wrapped-solar': ('#0b090a', '#4c1dff', '#ff4f17', '#ffcb2e', '#fff8e6'), 'aurora': ('#0c1630', '#2563eb', '#8b5cf6', '#c4b5fd', '#e0f2fe'), 'ember': ('#1c0c07', '#c2410c', '#f97316', '#fbbf24', '#fff7ed'), 'cobalt': ('#071326', '#0369a1', '#38bdf8', '#93c5fd', '#f0f9ff'), 'cyanotype': ('#061124', '#10346e', '#2d76d6', '#8ec7fa', '#f0f7ff'), 'riso-vermilion': ('#140907', '#7a190e', '#e8481e', '#f5ac6e', '#fcf3e8'), 'phosphor': ('#040906', '#0b381e', '#17a354', '#69ff9f', '#e8fff0'), 'editorial-ink': ('#f4f1ea', '#d6cfc2', '#8f887b', '#383530', '#121110'), 'wcag-cobalt': ('#0a0b0f', '#0529b2', '#5b92fd', '#e89906', '#fefcfd'), 'wcag-amber': ('#0a0b0f', '#4d20c1', '#ae3b11', '#fc9e0b', '#f6fefe'), 'wcag-teal': ('#0a0b0f', '#104d81', '#2f9ffa', '#fa950e', '#e9fdfe'), 'wcag-paper': ('#f5f2eb', '#8f90fe', '#1c25c2', '#c34808', '#121217')}
 
-PRESETS = ["fluid", "swell", "drift", "halo", "caustics", "contour", "ripple", "mesh",
-           "interference", "constellation", "cascade", "estuary", "capillary", "shockwave",
-           "aurora", "topographic", "ribbon", "zine", "field"]
+PRESETS = ["fluid", "drift", "halo", "caustics", "contour", "ripple", "mesh",
+           "interference", "constellation", "cascade", "capillary",
+           "aurora", "topographic", "ribbon", "field"]
 # preset com resposta propria do cursor (cursor "auto")
-OWN_CURSOR = {"ripple", "estuary", "capillary", "shockwave"}
+OWN_CURSOR = {"ripple", "capillary"}
 CURSOR_MODES = {"off": 0, "trail": 1, "fluid": 2, "lantern": 3, "own": 4, "ripple": 5}
 
 # --------------------------------------------------------------------------
@@ -1572,6 +1573,7 @@ uniform vec4 uView;
 uniform float uAspect;
 uniform float uTime;
 uniform float uQuiet;
+uniform float uStorage;
 uniform float uBpm;         // sincronizacao ritmica manual; 0 = desligada
 uniform int   uCursor;       // 0 off, 1 trail, 2 fluid, 3 lantern, 4 own
 uniform vec4  uTrail[24];    // x, y (espaco q), idade (s), valido
@@ -1672,13 +1674,6 @@ void sceneFluid(vec2 q, float t, out float T, out float A){
   A = smoothstep(0.85, 1.0, v);
 }
 
-void sceneSwell(vec2 q, float t, out float T, out float A){
-  float a = sin(q.x * 8.0 + t * 0.55 + 1.8 * sin(q.y * 4.5 - t * 0.35));
-  float b = sin(q.y * 6.0 - t * 0.42 + 1.6 * sin(q.x * 3.5 + t * 0.28));
-  float w = clamp(0.5 + 0.25 * (a + b), 0.0, 1.0);
-  T = pow(w, 1.8);
-  A = smoothstep(0.9, 1.0, w);
-}
 
 void sceneDrift(vec2 q, float t, out float T, out float A){
   float n = fbm(q * 1.8 + vec2(t * 0.05, -t * 0.03) + 2.5 * fbm(q * 0.9 - t * 0.02));
@@ -1792,35 +1787,37 @@ void sceneInterference(vec2 q, float t, out float T, out float A){
 }
 
 void sceneConstellation(vec2 q, float t, out float T, out float A){
-  const int N = 12;
-  vec2 P[N];
-  for (int i = 0; i < N; i++){
-    float fi = float(i);
-    P[i] = vec2(sin(t * (0.07 + 0.05 * hash11(fi)) + fi * 2.1) * uAspect * 0.40,
-                sin(t * (0.06 + 0.05 * hash11(fi + 5.0)) + fi * 3.3 + 1.0) * 0.38);
+  // Local lattice: bounded work per cell, independent of desktop aspect ratio.
+  vec2 p = q * 4.0;
+  vec2 base = floor(p);
+  vec2 P[9];
+  float v = 0.0, core = 0.0;
+  float width = clamp(4.0 / max(uGrid.y, 1.0) * 0.65, 0.025, 0.16);
+  for (int i = 0; i < 9; i++){
+    vec2 id = base + vec2(float(i % 3 - 1), float(i / 3 - 1));
+    float h = hash21(id);
+    vec2 phase = vec2(h, hash21(id + vec2(17.0, 31.0))) * 6.2831853;
+    P[i] = id + 0.5 + 0.38 * sin(phase + t * vec2(0.27, 0.21));
+    float d = length(p - P[i]);
+    float twinkle = 0.72 + 0.28 * sin(t * (0.6 + h) + phase.x);
+    float star = (1.0 - smoothstep(width * 0.35, width * 1.7, d)) * twinkle;
+    core = max(core, star);
+    v = max(v, max(star, 0.24 * exp(-d*d / 0.035) * twinkle));
   }
-  float v = 0.0;
-  for (int i = 0; i < N; i++){
-    float d = length(q - P[i]);
-    v = max(v, exp(-pow(d / 0.016, 2.0)));
-    v += 0.35 * exp(-d * d / 0.005);
-  }
-  float A0 = 0.0;
-  for (int i = 0; i < N; i++){
-    for (int j = i + 1; j < N; j++){
-      vec2 a = P[i], b = P[j];
-      float L = length(b - a);
-      if (L < 0.46){
-        vec2 pa = q - a, ba = b - a;
-        float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-        float sd = length(pa - ba * h);
-        float line = (1.0 - smoothstep(0.0, 0.022, sd)) * (1.0 - L / 0.46);
-        v = max(v, line * 0.95);
-      }
+  for (int i = 0; i < 9; i++){
+    for (int j = i + 1; j < 9; j++){
+      vec2 ab = P[j] - P[i];
+      float l2 = dot(ab, ab);
+      float reach = uStorage < 0.0 ? 1.2 : mix(0.35, 1.2, uStorage);
+      if (l2 > reach*reach || l2 < 0.000001) continue;
+      float h = clamp(dot(p-P[i], ab)/l2, 0.0, 1.0);
+      float d = length(p-P[i]-ab*h);
+      float fade = 1.0 - smoothstep(reach*0.458333, reach, sqrt(l2));
+      v = max(v, 0.78 * fade * (1.0-smoothstep(width*0.2, width, d)));
     }
   }
   T = clamp(v, 0.0, 1.0);
-  A = smoothstep(0.85, 1.0, T);
+  A = core;
 }
 
 void sceneCascade(vec2 q, vec2 cell, float t, out float T, out float A){
@@ -1843,18 +1840,6 @@ void sceneCascade(vec2 q, vec2 cell, float t, out float T, out float A){
   }
 }
 
-void sceneEstuary(vec2 q, float t, out float T, out float A){
-  vec2 qq = q;
-  float W = 0.0;
-  if (uCursor == 4){ qq += wakeGrad(q) * 0.07; W = wakeAt(q); }
-  vec2 w = qq * vec2(1.1, 1.5) + vec2(t * 0.04, t * 0.015);
-  vec2 warp = vec2(fbm(w + vec2(3.1, t * 0.06)), fbm(w + vec2(7.7, -t * 0.05))) - 0.5;
-  float n = fbm(w * 1.6 + warp * 2.8);
-  T = pow(smoothstep(0.30, 0.82, n), 1.5) * 0.75;
-  T += W * 0.85 * smoothstep(0.20, 0.8, n + 0.3);
-  T = clamp(T, 0.0, 1.0);
-  A = W;
-}
 
 float veinField(vec2 p, float t){
   vec2 g = p * 5.0;
@@ -1898,31 +1883,6 @@ void sceneCapillary(vec2 q, float t, out float T, out float A){
   A = vein * lit;
 }
 
-void sceneShockwave(vec2 q, float t, out float T, out float A){
-  float g = 0.55 + 0.45 * sin(t * 0.5 + q.y * 2.5 + 1.5 * sin(t * 0.23));
-  vec2 s = vec2(q.x * 1.6 - t * 0.22 * g, q.y * 17.0);
-  s.y += 2.5 * vnoise(vec2(q.x * 1.2 - t * 0.06, q.y * 1.6));
-  float n = fbm(s);
-  float streak = smoothstep(0.50, 0.78, n);
-  T = streak * (0.30 + 0.55 * g);
-  for (int i = 0; i < 2; i++){                                    // frente que se abre, afrouxa e some
-    float fi = float(i);
-    float P = 7.0 + 3.0 * hash11(fi + 1.0);
-    float l = t / P + fi * 0.5;
-    float k = floor(l), age = fract(l) * P;
-    vec2 c = (vec2(hash21(vec2(k, fi)), hash21(vec2(fi + 4.0, k))) - 0.5) * vec2(uAspect * 0.8, 0.8);
-    vec2 dv = q - c;
-    float d = length(dv);
-    float ang = atan(dv.y, dv.x);
-    float R = 0.55 * (1.0 - exp(-age * 0.9));
-    float wob = 0.02 * sin(ang * 7.0 + age * 2.0) + 0.015 * sin(ang * 13.0 - age * 3.0) * streak;
-    float b = (d + wob - R) / 0.03;
-    T += exp(-b * b) * exp(-age * 0.45) * (0.45 + 0.5 * streak);
-  }
-  if (uCursor == 4) T += wakeAt(q) * (0.25 + 0.6 * streak);
-  T = clamp(T, 0.0, 1.0);
-  A = smoothstep(0.85, 1.0, T);
-}
 
 
 void sceneAurora(vec2 q, float t, out float T, out float A){
@@ -1984,24 +1944,6 @@ void sceneRibbon(vec2 q, float t, out float T, out float A){
   A = clamp(engraving * 0.88 + ribbon * smoothstep(0.68, 0.96, etch) * 0.28 + pulse * crease * 0.20, 0.0, 1.0);
 }
 
-void sceneZine(vec2 q, float t, out float T, out float A){
-  // Halftone editorial a 45 graus, com orbitais que produzem padrao moire.
-  float pulse = beatPulse(t);
-  float cs = 0.70710678, sn = 0.70710678;
-  vec2 r = vec2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
-  float orbitAngle = atan(r.y, r.x);
-  float radius = length(r * vec2(0.82, 1.12));
-  float orbitalWarp = 0.045 * sin(orbitAngle * 5.0 + t * 0.16)
-                    + 0.022 * sin(orbitAngle * 9.0 - t * 0.11);
-  float orbit = 0.5 + 0.5 * cos((radius + orbitalWarp) * 44.0 - pulse * 0.30);
-  float diagA = sin((r.x + r.y) * 62.0 + t * 0.035);
-  float diagB = sin((r.x - r.y) * 62.0 - t * 0.028);
-  float halftone = 0.5 + 0.5 * diagA * diagB;
-  float ink = smoothstep(0.05, 0.82, halftone * 0.78 + orbit * 0.46);
-  float ring = 1.0 - smoothstep(0.02, 0.12, abs(orbit - 0.5));
-  T = clamp(0.08 + ink * 0.66 + ring * 0.18 + pulse * ring * 0.16, 0.0, 1.0);
-  A = clamp(ring * 0.82 + smoothstep(0.75, 0.98, halftone) * orbit * 0.32 + pulse * 0.22, 0.0, 1.0);
-}
 
 void sceneField(vec2 q, vec2 uvTop, float t, out float T, out float A){
   float flow = fbm(q * 2.2 + vec2(t * 0.08, -t * 0.05));
@@ -2039,39 +1981,31 @@ void main(){
 #if PRESET == 0
   sceneFluid(qs, t, T, A);
 #elif PRESET == 1
-  sceneSwell(qs, t, T, A);
-#elif PRESET == 2
   sceneDrift(qs, t, T, A);
-#elif PRESET == 3
+#elif PRESET == 2
   sceneHalo(qs, t, T, A);
-#elif PRESET == 4
+#elif PRESET == 3
   sceneCaustics(qs, t, T, A);
-#elif PRESET == 5
+#elif PRESET == 4
   sceneContour(qs, t, T, A);
-#elif PRESET == 6
+#elif PRESET == 5
   sceneRipple(qs, t, T, A);
-#elif PRESET == 7
+#elif PRESET == 6
   sceneMesh(qs, t, T, A);
-#elif PRESET == 8
+#elif PRESET == 7
   sceneInterference(qs, t, T, A);
-#elif PRESET == 9
+#elif PRESET == 8
   sceneConstellation(qs, t, T, A);
-#elif PRESET == 10
+#elif PRESET == 9
   sceneCascade(qs, cell, t, T, A);
-#elif PRESET == 11
-  sceneEstuary(qs, t, T, A);
-#elif PRESET == 12
+#elif PRESET == 10
   sceneCapillary(qs, t, T, A);
-#elif PRESET == 13
-  sceneShockwave(qs, t, T, A);
-#elif PRESET == 14
+#elif PRESET == 11
   sceneAurora(qs, t, T, A);
-#elif PRESET == 15
+#elif PRESET == 12
   sceneTopographic(qs, cell, t, T, A);
-#elif PRESET == 16
+#elif PRESET == 13
   sceneRibbon(qs, t, T, A);
-#elif PRESET == 17
-  sceneZine(qs, t, T, A);
 #else
   sceneField(qs, localUv + (qs - q) / vec2(uAspect, 1.0), t, T, A);
 #endif
@@ -2342,6 +2276,7 @@ class GLRenderer:
         gl.glUniform1f(self._loc(p, "uTime"), t * cfg["speed"])
         gl.glUniform1f(self._loc(p, "uQuiet"), cfg["quiet"])
         gl.glUniform1f(self._loc(p, "uBpm"), cfg["bpm"])
+        gl.glUniform1f(self._loc(p, "uStorage"), cfg.get("storage_level", -1.0))
         gl.glUniform1i(self._loc(p, "uCursor"), cfg["cursor"])
         gl.glUniform4fv(self._loc(p, "uTrail"), 24, arr)
         gl.glUniform3f(self._loc(p, "uPtr"), px, py, pon)
@@ -2559,8 +2494,71 @@ def pick_cursor(args):
     if args.cursor == "auto":
         if args.effect in OWN_CURSOR:
             return CURSOR_MODES["own"]
-        return {"contour": 1, "fluid": 2, "swell": 3}.get(args.effect, 1)
+        return {"contour": 1, "fluid": 2}.get(args.effect, 1)
     return CURSOR_MODES[args.cursor]
+
+
+def storage_usage(mode, selected="/"):
+    """Capacity-weighted usage of mounted local filesystems, or None."""
+    if mode in ("system", "selected"):
+        path = "/" if mode == "system" else selected
+        try:
+            if not os.path.ismount(path) and path != "/":
+                # Btrfs subvolume mounts may not satisfy ismount().
+                if path not in [m[1] for m in local_storage_mounts()]:
+                    return None
+            st = os.statvfs(path)
+            return (st.f_blocks - st.f_bfree) / st.f_blocks if st.f_blocks else None
+        except OSError:
+            return None
+    total = used = 0
+    seen = set()
+    for device, path in local_storage_mounts():
+        try:
+            st = os.statvfs(path)
+            key = (device, st.f_fsid)
+            if key in seen or not st.f_blocks:
+                continue
+            seen.add(key)
+            total += st.f_blocks * st.f_frsize
+            used += (st.f_blocks - st.f_bfree) * st.f_frsize
+        except OSError:
+            continue
+    return used / total if total else None
+
+
+def local_storage_mounts():
+    import re
+    result = []
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as f:
+            for line in f:
+                left, right = line.rstrip().split(" - ", 1)
+                fields, fs = left.split(), right.split()
+                decode = lambda x: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), x)
+                path, source = decode(fields[4]), decode(fs[1])
+                if not source.startswith("/dev/") or fs[0] in ("vfat", "msdos", "squashfs", "iso9660"):
+                    continue
+                if path.startswith(("/boot", "/run/", "/media/")):
+                    continue
+                device = os.path.realpath(source)
+                if device.startswith("/dev/loop"):
+                    continue
+                sysdev = os.path.realpath("/sys/dev/block/" + fields[2])
+                if any(os.path.isfile(os.path.join(d, "removable")) and storage_device_removable(d) for d in (sysdev, os.path.dirname(sysdev))):
+                    continue
+                result.append((device, path))
+    except (OSError, ValueError, IndexError):
+        pass
+    return result
+
+
+def storage_device_removable(path):
+    try:
+        with open(os.path.join(path, "removable")) as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
 
 
 def make_gl_cfg(args):
@@ -2600,6 +2598,36 @@ def run_gtk_gl(args):
     warn_pointer_fallback(pointer, display, args)
     use_events = isinstance(pointer, EventsPointer)
     cfg = make_gl_cfg(args)
+    storage = {"key": None, "target": -1.0, "level": -1.0, "next": 0.0, "worker": None, "last": time.monotonic()}
+
+    def update_storage():
+        now = time.monotonic()
+        key = (args.storage_mode, args.storage_path, args.storage_interval) if cfg["preset"] == "constellation" else ("static", "", 30)
+        if key != storage["key"]:
+            storage.update(key=key, target=-1.0, level=-1.0, next=0.0)
+        worker = storage["worker"]
+        if key[0] != "static" and now >= storage["next"] and (worker is None or not worker.is_alive()):
+            storage["next"] = now + key[2]
+            def sample():
+                result = storage_usage(key[0], key[1])
+                def publish():
+                    if storage["key"] == key:
+                        storage["target"] = -1.0 if result is None else max(0.0, min(1.0, result))
+                    return False
+                GLib.idle_add(publish)
+            storage["worker"] = threading.Thread(target=sample, daemon=True)
+            storage["worker"].start()
+        dt = now - storage["last"]
+        storage["last"] = now
+        target = storage["target"]
+        if target < 0 or storage["level"] < 0:
+            storage["level"] = target
+        else:
+            storage["level"] += (target - storage["level"]) * (1 - math.exp(-dt / 2))
+        cfg["storage_level"] = storage["level"]
+        return True
+
+    GLib.timeout_add(100, update_storage)
     min_dt = 0.75 / max(1.0, args.fps)
     shared = {"t": 0.0, "pos": None}
     epoch = time.monotonic()
@@ -2912,7 +2940,10 @@ def build_parser():
     p.set_defaults(stats=False)
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--bpm", type=float, default=0.0,
-                   help="manual beat timing for topographic/ribbon/zine; 0 disables it, e.g. 120")
+                   help="manual beat timing for topographic/ribbon; 0 disables it, e.g. 120")
+    p.add_argument("--storage-mode", choices=("static", "combined", "system", "selected"), default="static")
+    p.add_argument("--storage-path", default="/", help="Mounted filesystem path for selected storage mode")
+    p.add_argument("--storage-interval", type=int, choices=(5,15,30,60), default=30)
     p.add_argument("--density", type=float, default=0.55)
     p.add_argument("--seed", type=int, default=7, help="contour: terrain seed")
     p.add_argument("--style", choices=["bands", "lines"], default="bands",
@@ -3072,7 +3103,10 @@ def read_live_pairs():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            out.append((k.strip(), v.strip()))
+            key, value = k.strip(), v.strip()
+            if key.lstrip("-") == "effect":
+                value = {"swell": "fluid", "estuary": "fluid", "shockwave": "ripple", "zine": "topographic"}.get(value, value)
+            out.append((key, value))
     return out
 
 

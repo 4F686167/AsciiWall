@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Remove Swell, Estuary, Shockwave and Zine; migrate saved effect selections to supported alternatives.
+- Redesign Constellation with a local star network, smooth motion, twinkling and distance-faded connections.
+
 ## v0.2.0-alpha — release candidate 2
 
 - Add nine GPU finishes (including Legacy), 20 gradient palettes, Blue Noise dithering, finish intensity and optional dither overlay.
@@ -26,3 +31,12 @@ Earlier version numbering and detailed historical test claims are not independen
 - Verify parser defaults, palette and character tables, shader strings and unchanged GUI against the preceding cleanup archive.
 - Simulate all five package-manager branches; package availability and actual installation remain unverified.
 
+
+
+### Constellation — Storage Reactive
+
+In Appearance, select Constellation and choose a connection density source: Static (default), Combined, System or Selected. Selected accepts a mounted filesystem path. Refresh intervals: 5, 15, 30 or 60 seconds. Higher usage increases connection reach; unavailable readings fall back to Static. Combined uses capacity-weighted mounted local block filesystems, excluding common boot, loop and removable mounts on a best-effort basis. No file scanning or additional dependencies.
+
+```sh
+python3 asciiwall.py --set effect=constellation storage-mode=combined storage-interval=30
+```

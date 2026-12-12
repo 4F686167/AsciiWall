@@ -14,7 +14,7 @@ The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciif
 
 ## Features
 
-- 19 GPU-accelerated visual effects.
+- 15 GPU-accelerated visual effects.
 - Additional CPU-rendered effects.
 - 12 built-in color palettes.
 - Custom colors and monospace fonts.
@@ -282,3 +282,12 @@ The Colors tab contains static standard palette cards and five-stop gradient swa
 ### Color selection
 
 Selecting a Standard palette disables the gradient. Selecting a Gradient palette overrides primary and accent colors; a custom background still applies. Custom color fields remain saved when switching palettes. Palette previews are static.
+
+
+### Constellation — Storage Reactive
+
+In Appearance, select Constellation and choose a connection density source: Static (default), Combined, System or Selected. Selected accepts a mounted filesystem path. Refresh intervals: 5, 15, 30 or 60 seconds. Higher usage increases connection reach; unavailable readings fall back to Static. Combined uses capacity-weighted mounted local block filesystems, excluding common boot, loop and removable mounts on a best-effort basis. No file scanning or additional dependencies.
+
+```sh
+python3 asciiwall.py --set effect=constellation storage-mode=combined storage-interval=30
+```

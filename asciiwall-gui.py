@@ -18,7 +18,7 @@ SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 PARSER = engine.build_parser()
 ACTIONS = {a.dest:a for a in PARSER._actions if a.option_strings}
 GROUPS = {
- 'Appearance': 'effect finish charset font finish_intensity font_size speed opacity | mark texture quiet bpm density word finish_mix mix_amount seed style spacing line_width glow min_level glow_radius scale image color_mode rain_chars shimmer invert',
+ 'Appearance': 'effect storage_mode storage_path storage_interval finish charset font finish_intensity font_size speed opacity | mark texture quiet bpm density word finish_mix mix_amount seed style spacing line_width glow min_level glow_radius scale image color_mode rain_chars shimmer invert',
  'Colors': 'gradient palette color accent bg',
  'Interaction': 'cursor trail_radius | pointer',
  'Settings': 'renderer monitor_layout fps monitor | sim_fps aa gl_es no_layer no_patch stats',
@@ -26,11 +26,11 @@ GROUPS = {
 COLORS = {'color','accent','bg','trail_color'}
 NAMES = {'effect':'Effect','palette':'Palette','color':'Primary color','accent':'Accent','bg':'Background','font':'Font','font_size':'Font size','cursor':'Interaction','trail':'Trail enabled','trail_color':'Trail color','trail_radius':'Radius (px)','trail_fade':'Fade (s)','speed':'Speed','pointer':'Mouse capture','renderer':'Renderer','fps':'FPS','sim_fps':'Background FPS','monitor':'Monitor (blank = all)'}
 
-NAMES.update({'charset':'Character set','mark':'Element shape','texture':'ASCII texture','opacity':'Opacity','quiet':'Clear center area','bpm':'Manual tempo (BPM)','density':'Density','word':'Field effect text','warp':'Terrain warp','seed':'Terrain seed','style':'Contour style','spacing':'Contour spacing','line_width':'Band width','glow':'Glow intensity','min_level':'Minimum ramp level','glow_radius':'Glow radius','scale':'Terrain scale','image':'Image file','color_mode':'Image colors','rain_chars':'Rain characters','shimmer':'Image shimmer','invert':'Invert brightness','aa':'Text antialiasing','gl_es':'Use OpenGL ES','no_layer':'Disable Layer Shell','no_patch':'Disable partial updates','stats':'Log diagnostics to terminal'})
+NAMES.update({"storage_mode":"Connection density source","storage_path":"Mount path","storage_interval":"Storage refresh (s)",'charset':'Character set','mark':'Element shape','texture':'ASCII texture','opacity':'Opacity','quiet':'Clear center area','bpm':'Manual tempo (BPM)','density':'Density','word':'Field effect text','warp':'Terrain warp','seed':'Terrain seed','style':'Contour style','spacing':'Contour spacing','line_width':'Band width','glow':'Glow intensity','min_level':'Minimum ramp level','glow_radius':'Glow radius','scale':'Terrain scale','image':'Image file','color_mode':'Image colors','rain_chars':'Rain characters','shimmer':'Image shimmer','invert':'Invert brightness','aa':'Text antialiasing','gl_es':'Use OpenGL ES','no_layer':'Disable Layer Shell','no_patch':'Disable partial updates','stats':'Log diagnostics to terminal'})
 CHOICES={'cursor':{'auto':'Automatic — effect default','trail':'Character trail','fluid':'Fluid distortion','lantern':'Flashlight — local illumination','off':'Off'},'pointer':{'auto':'Automatic (safe)','events':'Local events (KDE Wayland)','hyprland':'Hyprland','x11':'X11','none':'Off'},'renderer':{'auto':'Automatic','gl':'GPU — OpenGL','cpu':'CPU — Cairo'},'mark':{'glyph':'ASCII characters','dot':'Dots'},'texture':{'ramp':'Character ramp','letters':'Scattered letters'},'style':{'bands':'Glowing bands','lines':'Lines'},'aa':{'gray':'Antialiased','none':'Pixelated'},'color_mode':{'accent':'Custom color','full':'Original colors'}}
-HELP={'effect':'Choose an animated effect. Switching between CPU and GPU requires restarting the wallpaper.','palette':'Choose a preset. Custom colors below take precedence.','color':'Character color. Blank = use palette.','accent':'Accent color. Blank = use palette.','bg':'Background color. Blank = use palette.','font':'Choose an installed font or enter its name.','font_size':'Character size in pixels. Smaller = more characters.','speed':'1 = normal speed; 0 = stationary.','density':'Number of elements, especially rain and stars.','pointer':'On KDE Wayland, Local events enables interaction but may intercept clicks. Automatic is safer.','cursor':'Choose how the background responds to mouse movement (GPU).','trail_radius':'Mouse influence radius in pixels.','trail_fade':'Fade time in seconds. Higher = longer trail.','trail_color':'Custom trail color; blank = automatic.','fps':'Cursor/trail frame rate limit. 60 is a good starting point.','sim_fps':'CPU background update rate. Blank = automatic.','monitor':'Blank = all monitors; index starts at 0.','bpm':'0 disables tempo; used by Topographic, Ribbon and Zine.','image':'Path to the image used by the Image effect.','opacity':'0 = invisible; 1 = maximum opacity (GPU).','quiet':'0 = no clear area; 1 = clearer center (GPU).','charset':'Character set name or characters in density order. Blank = default.','trail':'Enables the character trail.'}
+HELP={'effect':'Choose an animated effect. Switching between CPU and GPU requires restarting the wallpaper.','palette':'Choose a preset. Custom colors below take precedence.','color':'Character color. Blank = use palette.','accent':'Accent color. Blank = use palette.','bg':'Background color. Blank = use palette.','font':'Choose an installed font or enter its name.','font_size':'Character size in pixels. Smaller = more characters.','speed':'1 = normal speed; 0 = stationary.','density':'Number of elements, especially rain and stars.','pointer':'On KDE Wayland, Local events enables interaction but may intercept clicks. Automatic is safer.','cursor':'Choose how the background responds to mouse movement (GPU).','trail_radius':'Mouse influence radius in pixels.','trail_fade':'Fade time in seconds. Higher = longer trail.','trail_color':'Custom trail color; blank = automatic.','fps':'Cursor/trail frame rate limit. 60 is a good starting point.','sim_fps':'CPU background update rate. Blank = automatic.','monitor':'Blank = all monitors; index starts at 0.','bpm':'0 disables tempo; used by Topographic and Ribbon.','image':'Path to the image used by the Image effect.','opacity':'0 = invisible; 1 = maximum opacity (GPU).','quiet':'0 = no clear area; 1 = clearer center (GPU).','charset':'Character set name or characters in density order. Blank = default.','trail':'Enables the character trail.'}
 NAMES.update({'finish':'Finish (GPU)','gradient':'Gradient palette (GPU)'})
-HELP.update({'finish':'Independent GPU drawing style. Legacy preserves the existing shape setting. CPU effects ignore this option.','gradient':'Five-stop GPU palette. Overrides primary and accent colors; custom background still applies. Off restores the standard palette.'})
+HELP.update({"storage_mode":"Static or storage-reactive connections. Combined uses mounted local filesystems.","storage_path":"Mount point of the selected filesystem, e.g. /mnt/data.","storage_interval":"Seconds between storage queries.",'finish':'Independent GPU drawing style. Legacy preserves the existing shape setting. CPU effects ignore this option.','gradient':'Five-stop GPU palette. Overrides primary and accent colors; custom background still applies. Off restores the standard palette.'})
 NAMES['monitor_layout']='Monitor layout'
 CHOICES['monitor_layout']={'independent':'Independent','extended':'Extended — GPU','primary':'Primary only'}
 HELP['monitor_layout']='Extended: continuous GPU field (except Field); restart required. CPU: use Independent or Primary only.'
@@ -39,7 +39,7 @@ CHOICES['cursor']['ripple']='Ripple — local waves'
 NAMES.update({'finish_intensity':'Finish intensity','finish_mix':'Dither overlay','mix_amount':'Overlay intensity'})
 HELP.update({'finish_intensity':'Blend the selected finish with the smooth field. Legacy is unchanged.','finish_mix':'Optional Bayer or Blue Noise overlay.','mix_amount':'Blend strength of the optional overlay.'})
 HELP['stats']='Shows diagnostics in the terminal. The Performance tab works even when this option is off.'
-EFFECT_LABELS={'topographic':'Topographic — terrain','ribbon':'Ribbon — flowing ribbons','zine':'Zine — halftone','contour':'Contour — contour lines','rain':'Rain — ASCII rain','wave':'Wave — waves','stars':'Stars — starfield','image':'Image — custom image','aurora':'Aurora — lights','fluid':'Fluid — flow','caustics':'Caustics — reflections','halo':'Halo — rings','ripple':'Ripple — ripples','mesh':'Mesh — grid','field':'Field — text field'}
+EFFECT_LABELS={'topographic':'Topographic — terrain','ribbon':'Ribbon — flowing ribbons','contour':'Contour — contour lines','rain':'Rain — ASCII rain','wave':'Wave — waves','stars':'Stars — starfield','image':'Image — custom image','aurora':'Aurora — lights','fluid':'Fluid — flow','caustics':'Caustics — reflections','halo':'Halo — rings','ripple':'Ripple — ripples','mesh':'Mesh — grid','field':'Field — text field','constellation':'Constellation — connected stars'}
 
 
 def effect_label(effect):
@@ -220,7 +220,7 @@ class Panel(Gtk.ApplicationWindow):
   self.reload(); self.show_all()
   self.widgets['palette'].connect('changed',self.sync_palette)
   self.widgets['gradient'].connect('changed',self.sync_gradient)
-  for key in ('finish','finish_mix','mark','texture','cursor','gradient','renderer','effect'):
+  for key in ('finish','finish_mix','mark','texture','cursor','gradient','renderer','effect','storage_mode'):
    self.widgets[key].connect('changed',self.sync_controls)
   self.sync_palette(); self.sync_gradient(); self.sync_controls()
  def pick_gradient(self,button,name):
@@ -257,7 +257,10 @@ class Panel(Gtk.ApplicationWindow):
   for b in self.gradient_swatches.values(): b.set_sensitive(gpu)
   enable('trail_radius',gpu and value('cursor')!='off')
   enable('cursor',gpu)
-  enable('bpm',gpu and effect in ('topographic','ribbon','zine'))
+  enable('bpm',gpu and effect in ('topographic','ribbon'))
+  enable('storage_mode',gpu and effect=='constellation')
+  enable('storage_path',gpu and effect=='constellation' and value('storage_mode')=='selected')
+  enable('storage_interval',gpu and effect=='constellation' and value('storage_mode')!='static')
   enable('word',effect=='field')
   enable('density',effect in ('rain','stars'))
   enable('image',effect=='image'); enable('color_mode',effect=='image'); enable('shimmer',effect=='image'); enable('rain_chars',effect=='rain')

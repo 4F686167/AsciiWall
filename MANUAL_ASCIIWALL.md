@@ -15,7 +15,7 @@ python3 asciiwall.py --help
 
 ## Effects and appearance
 
-GPU effects: fluid, swell, drift, halo, caustics, contour, ripple, mesh, interference, constellation, cascade, estuary, capillary, shockwave, aurora, topographic, ribbon, zine, field.
+GPU effects: fluid, drift, halo, caustics, contour, ripple, mesh, interference, constellation, cascade, capillary, aurora, topographic, ribbon, field.
 
 CPU effects: contour, rain, wave, stars, image. Contour defaults to CPU in automatic mode. Select `--renderer gl` for GPU contour. Field uses a word as its background; extended mode is not supported for Field or CPU effects.
 
@@ -100,3 +100,15 @@ Selecting a Standard palette disables the gradient. Selecting a Gradient palette
 ### Optional recommended fonts
 
 The font chooser marks missing recommended families as Not installed. Installed names use their own font as a static preview. Run `bash install.sh --fonts-only` to check and optionally install recommended fonts from distribution repositories; add `--dry-run` to preview without changes. Reopen the Control Center after installing fonts. Package availability varies by distribution. Font family availability does not guarantee coverage of every character. Custom font names remain supported.
+
+### Removed effects
+Saved configurations using Swell or Estuary fall back to Fluid, Shockwave to Ripple, and Zine to Topographic. Select and save a new effect in the Control Center to persist the replacement. Removed names are no longer accepted as new CLI effect selections.
+
+
+### Constellation — Storage Reactive
+
+In Appearance, select Constellation and choose a connection density source: Static (default), Combined, System or Selected. Selected accepts a mounted filesystem path. Refresh intervals: 5, 15, 30 or 60 seconds. Higher usage increases connection reach; unavailable readings fall back to Static. Combined uses capacity-weighted mounted local block filesystems, excluding common boot, loop and removable mounts on a best-effort basis. No file scanning or additional dependencies.
+
+```sh
+python3 asciiwall.py --set effect=constellation storage-mode=combined storage-interval=30
+```
