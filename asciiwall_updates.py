@@ -28,7 +28,7 @@ def save(data):
     finally: tmp.unlink(missing_ok=True)
 
 def check(pre=True):
-    with urlopen(Request(API,headers={'Accept':'application/vnd.github+json','User-Agent':'AsciiWall-ControlCenter'}),timeout=12) as r:
+    with urlopen(Request(API,headers={'Accept':'application/vnd.github+json','User-Agent':'AsciiWall-ControlCenter'}),timeout=30) as r:
         releases=json.loads(r.read(4_000_001))
     candidates=[r for r in releases if not r.get('draft') and (pre or not r.get('prerelease')) and key(r.get('tag_name','')) and key(r['tag_name'])>key(VERSION)]
     return max(candidates,key=lambda r:key(r['tag_name']),default=None)

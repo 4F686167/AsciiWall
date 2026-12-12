@@ -29,7 +29,7 @@ Palettes: amber, crimson, ember, forest, graphite, lavender, mint, mono, ocean, 
 
 ## Control Center
 
-The five tabs are Appearance, Colors, Interaction, Settings and Performance. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. Missing recommended fonts are marked Not installed. Run `bash install.sh --fonts-only --dry-run` to check them or `bash install.sh --fonts-only` to install them with confirmation. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage.
+The Control Center uses native sidebar navigation with seven sections: Appearance, Colors, Interaction, Settings, Gaming Mode, Performance and Updates. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. Missing recommended fonts are marked Not installed. Run `bash install.sh --fonts-only --dry-run` to check them or `bash install.sh --fonts-only` to install them with confirmation. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage.
 
 Mouse options exposed in the GUI are Lantern (`lantern`), Wake (`wake`), Gravity (`gravity`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
 
@@ -41,7 +41,7 @@ Performance shows rendered FPS, CPU-side draw time, renderer, monitor samples, C
 
 ## Gaming Mode (experimental)
 
-Gaming Mode is available in the Performance tab on KDE Plasma Wayland with the GPU renderer and Qt D-Bus command-line tool (`qdbus6` or `qdbus`). It is disabled by default and does not affect CPU rendering.
+Gaming Mode is available in its dedicated sidebar section on KDE Plasma Wayland with the GPU renderer and Qt D-Bus command-line tool (`qdbus6` or `qdbus`). It is disabled by default and does not affect CPU rendering.
 
 | Mode | Behavior |
 |---|---|
@@ -50,7 +50,7 @@ Gaming Mode is available in the Performance tab on KDE Plasma Wayland with the G
 | Pause all monitors | Suspend rendering on every monitor while fullscreen is detected |
 | Limit affected monitor to 5 FPS | Reduce rendering on affected monitors using a dedicated timer |
 
-Select a mode and a Resume delay (0, 1, 3 or 5 seconds; default 1), then click **Apply and save**. The delay applies when fullscreen ends, not when the connection fails. Status is displayed in Performance. The bridge checks script availability every five seconds, restores normal rendering on detected failure and attempts reconnection after approximately 30 seconds. A valid KWin report is required before fullscreen handling resumes. The watchdog cannot reliably detect a script that remains loaded but silently stops reporting events.
+Select a mode and a Resume delay (0, 1, 3 or 5 seconds; default 1), then click **Apply and save**. The delay applies when fullscreen ends, not when the connection fails. Status is displayed in the Gaming Mode section. The bridge checks script availability every five seconds, restores normal rendering on detected failure and attempts reconnection after approximately 30 seconds. A valid KWin report is required before fullscreen handling resumes. The watchdog cannot reliably detect a script that remains loaded but silently stops reporting events.
 
 CLI example: `python3 asciiwall.py --renderer gl --gaming-mode reduce --gaming-resume-delay 1`.
 
@@ -110,7 +110,7 @@ Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finis
 
 ### Control Center interface update
 
-The Colors tab contains static standard palette cards and multicolor gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
+The Colors section contains static standard palette cards and multicolor gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
 
 ### Color selection
 
@@ -147,4 +147,6 @@ Radius sets the spatial influence; Gravity Strength controls bending; Core Compr
 
 ## Software Updates
 
-Settings contains automatic checks, pre-release filtering and manual checks. Review release notes before installing. Updates require Git, a clean main checkout and a compatible fast-forward release from the official repository. Archive installations require manual updates. A backup branch preserves the previous commit. Restart the Control Center and wallpaper manually after success. To preview the dialog without installing or changing update preferences, launch with `ASCIIWALL_TEST_UPDATE=1 python3 asciiwall-gui.py` and use the preview button.
+The Updates section displays the installed version and a formatted, read-only changelog loaded from the local `CHANGELOG.md` file. The changelog is available offline and has independent scrolling. Release requests use a 30-second timeout.
+
+The Updates section contains automatic checks, pre-release filtering and manual checks. Review release notes before installing. Updates require Git, a clean main checkout and a compatible fast-forward release from the official repository. Archive installations require manual updates. A backup branch preserves the previous commit. Restart the Control Center and wallpaper manually after success. To preview the dialog without installing or changing update preferences, launch with `ASCIIWALL_TEST_UPDATE=1 python3 asciiwall-gui.py` and use the preview button.

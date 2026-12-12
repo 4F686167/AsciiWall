@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.4-alpha — Interface & Usability Update
+
+- Redesign the Control Center with native sidebar navigation.
+- Organize settings into seven dedicated sections: Appearance, Colors, Interaction, Settings, Gaming Mode, Performance and Updates.
+- Add a dedicated Gaming Mode configuration page.
+- Separate live performance monitoring from gaming settings.
+- Add an integrated offline changelog with formatted headings, lists and code blocks.
+- Improve content borders, spacing and scrollbar appearance.
+- Preserve native system theme compatibility.
+- Standardize character set display names while preserving internal identifiers.
+- Display the installed version in the window title.
+- Increase the update request timeout from 12 to 30 seconds.
+- Preserve the existing rendering engine and monitor layout behavior.
+
 ## v0.2.3-alpha — Gaming & Performance Update
 
 - Add experimental KDE Wayland GPU Gaming Mode with per-monitor pause, all-monitor pause and 5 FPS limiting.
@@ -56,13 +70,3 @@ Earlier version numbering and detailed historical test claims are not independen
 - Allow installer dry-run as root without installing anything; real installation still requires a normal user.
 - Verify parser defaults, palette and character tables, shader strings and unchanged GUI against the preceding cleanup archive.
 - Simulate all five package-manager branches; package availability and actual installation remain unverified.
-
-
-
-### Constellation — Storage Reactive
-
-In Appearance, select Constellation and choose a connection density source: Static (default), Combined, System or Selected. Selected accepts a mounted filesystem path. Refresh intervals: 5, 15, 30 or 60 seconds. Higher usage increases connection reach; unavailable readings fall back to Static. Combined uses capacity-weighted mounted local block filesystems, excluding common boot, loop and removable mounts on a best-effort basis. No file scanning or additional dependencies.
-
-```sh
-python3 asciiwall.py --set effect=constellation storage-mode=combined storage-interval=30
-```

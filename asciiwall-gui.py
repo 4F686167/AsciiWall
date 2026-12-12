@@ -89,9 +89,9 @@ def running_engines():
 
 class ChoiceButton(Gtk.Box):
  __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None, ())}
- def __init__(self, editable=False, font_preview=False):
+ def __init__(self, editable=False, font_preview=False, display_labels=False):
   super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-  self.font_preview=font_preview; self.unavailable=set(); self.options=[]; self.previews={}; self.categories={}; self.active=None; self.entry=Gtk.Entry() if editable else None
+  self.display_labels=display_labels; self.font_preview=font_preview; self.unavailable=set(); self.options=[]; self.previews={}; self.categories={}; self.active=None; self.entry=Gtk.Entry() if editable else None
   self.button=Gtk.Button(label='Choose…'); self.button.connect('clicked',self.choose)
   if self.entry is not None: self.pack_start(self.entry,True,True,0)
   self.pack_start(self.button,self.entry is None, self.entry is None,0)
@@ -102,16 +102,22 @@ class ChoiceButton(Gtk.Box):
   for value,label in self.options:
    if value==key:
     changed=self.active!=key; self.active=key
-    if self.entry is not None: self.entry.set_text(value)
+    if self.entry is not None: self.entry.set_text(label if self.display_labels else value)
     else: self.button.set_label(label+'  ▾')
     if changed: self.emit('changed')
     return True
   return False
+ def entry_value(self):
+  text=self.entry.get_text()
+  if self.display_labels:
+   for key,label in self.options:
+    if text==label or text==key: return key
+  return text
  def choose(self,*_):
   dialog=Gtk.Dialog(title='Choose a font' if self.font_preview else 'Choose an option',transient_for=self.get_toplevel(),modal=True)
   dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
   dialog.set_default_size(440,360)
-  scroll=Gtk.ScrolledWindow(); scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+  scroll=Gtk.ScrolledWindow(); scroll.set_overlay_scrolling(False); scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
   listing=Gtk.ListBox(); listing.set_selection_mode(Gtk.SelectionMode.NONE)
   previous=None
   for key,label in self.options:
@@ -144,14 +150,61 @@ class Panel(Gtk.ApplicationWindow):
   super().__init__(application=app,title='AsciiWall Control Center '+updates.VERSION)
   self.set_icon_from_file(str(updates.ROOT/'assets'/'asciiwall.png'))
   self.update_prefs=updates.preferences(); self.update_busy=False
-  self.set_default_size(720,620)
+  self.set_default_size(800,650)
+  self.get_style_context().add_class('asciiwall-control-center')
+  self.scroll_css=Gtk.CssProvider()
+  self.scroll_css.load_from_data(b"""
+.asciiwall-control-center scrollbar.vertical,
+.asciiwall-control-center scrollbar.vertical trough {
+ background: transparent; border: none; box-shadow: none;
+ min-width: 10px; padding: 0; margin: 0;
+}
+.asciiwall-control-center scrollbar.vertical slider {
+ background-color: alpha(@theme_fg_color, 0.30);
+ background-image: none; border: none; box-shadow: none;
+ border-radius: 8px; min-width: 3px; min-height: 28px;
+ margin: 0 3px 0 4px;
+ transition: margin 140ms ease, background-color 140ms ease;
+}
+.asciiwall-control-center scrollbar.vertical:hover slider,
+.asciiwall-control-center scrollbar.vertical slider:active {
+ background-color: alpha(@theme_fg_color, 0.60);
+ margin: 0 1px 0 1px;
+}
+.asciiwall-control-center scrollbar.vertical button {
+ min-width: 0; min-height: 0; padding: 0; margin: 0;
+ border: none; background: transparent;
+}
+""")
+  Gtk.StyleContext.add_provider_for_screen(self.get_screen(),self.scroll_css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
   self.proc=None; self.widgets={}; self.baseline={}; self.swatches={}; self.gradient_swatches={}; self.labels={}; self.hints={}; self.color_buttons={}; self.fields={}; self.color_pages={}
-  outer=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10); outer.set_border_width(14); self.add(outer)
+  outer=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10); outer.set_margin_start(14); outer.set_margin_end(14); outer.set_margin_top(14); outer.set_margin_bottom(14); self.add(outer)
   outer.pack_start(Gtk.Label(label='Choose a look and apply. * Requires restart.',xalign=0),False,False,0)
-  book=Gtk.Notebook(); outer.pack_start(book,True,True,0)
+  body=Gtk.Box(spacing=12); outer.pack_start(body,True,True,0)
+  sidebar=Gtk.ListBox(); sidebar.set_selection_mode(Gtk.SelectionMode.SINGLE); sidebar.set_activate_on_single_click(True)
+  sidebar.set_size_request(142,-1); sidebar.get_style_context().add_class('navigation-sidebar')
+  body.pack_start(sidebar,False,False,0)
+  book=Gtk.Stack(); book.set_transition_type(Gtk.StackTransitionType.NONE); book.set_hhomogeneous(False); book.set_vhomogeneous(False)
+  scroll_css=Gtk.CssProvider()
+  scroll_css.load_from_data(b"scrollbar.vertical, scrollbar.vertical trough { border: none; box-shadow: none; background-image: none; background-color: transparent; }")
+  Gtk.StyleContext.add_provider_for_screen(self.get_screen(),scroll_css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION+1)
+  frame=Gtk.Frame(); frame.set_shadow_type(Gtk.ShadowType.IN); frame.add(book)
+  book.set_margin_start(10); book.set_margin_end(10); book.set_margin_top(8); book.set_margin_bottom(8)
+  body.pack_start(frame,True,True,0)
+  def add_page(page,name):
+   if isinstance(page,Gtk.ScrolledWindow): page.set_overlay_scrolling(False)
+   content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+   heading=Gtk.Label(label=name,xalign=0); attrs=Pango.AttrList(); attrs.insert(Pango.attr_weight_new(Pango.Weight.BOLD)); attrs.insert(Pango.attr_scale_new(1.2)); heading.set_attributes(attrs)
+   content.pack_start(heading,False,False,0); content.pack_start(page,True,True,0)
+   book.add_named(content,name)
+   item=Gtk.ListBoxRow(); item.page_name=name
+   line=Gtk.Box(spacing=8); line.set_border_width(8)
+   line.pack_start(Gtk.Label(label=name,xalign=0),True,True,0); item.add(line); sidebar.add(item)
+  sidebar.connect('row-selected',lambda _list,item: book.set_visible_child_name(item.page_name) if item is not None else None)
   for group, keys in GROUPS.items():
-   scroll=Gtk.ScrolledWindow(); scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); scroll.set_min_content_height(180)
-   grid=Gtk.Grid(column_spacing=14,row_spacing=7); grid.set_border_width(10); scroll.add(grid); book.append_page(scroll,Gtk.Label(label=group))
+   scroll=Gtk.ScrolledWindow(); scroll.set_overlay_scrolling(False); scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); scroll.set_min_content_height(180)
+   grid=Gtk.Grid(column_spacing=14,row_spacing=7); grid.set_border_width(10); scroll.add(grid); add_page(scroll,group)
    offset=0
    if group=='Settings':
     self.autostart_toggle=Gtk.CheckButton(label='Start automatically on login')
@@ -159,18 +212,6 @@ class Panel(Gtk.ApplicationWindow):
     auto_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); auto_box.pack_start(self.autostart_toggle,False,False,0)
     auto_box.pack_start(small_hint('Launch the wallpaper after login. Changes take effect immediately.'),False,False,0)
     grid.attach(auto_box,0,0,3,1); offset=1
-    ub=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=5)
-    ub.pack_start(Gtk.Separator(),False,False,4)
-    ub.pack_start(Gtk.Label(label='Software Updates — '+updates.VERSION,xalign=0),False,False,0)
-    for k,label in [('auto','Check for updates automatically'),('pre','Include pre-releases')]:
-     toggle=Gtk.CheckButton(label=label); toggle.set_active(self.update_prefs[k]); toggle.connect('toggled',self.update_toggle,k); ub.pack_start(toggle,False,False,0)
-     ub.pack_start(small_hint({'auto':'Check GitHub once when opening the Control Center.','pre':'Include alpha, beta and release candidate versions.'}[k]),False,False,0)
-    self.update_button=Gtk.Button(label='Check for updates'); self.update_button.connect('clicked',lambda *_:self.check_updates(True)); ub.pack_start(self.update_button,False,False,0)
-    self.update_hint=small_hint('Last successful check: '+(self.update_prefs.get('last') or 'Never')); ub.pack_start(self.update_hint,False,False,0)
-    if os.environ.get('ASCIIWALL_TEST_UPDATE')=='1':
-     demo=Gtk.Button(label='Preview update dialog (test only)'); demo.connect('clicked',lambda *_:self.update_result({'tag_name':'v99.0.0-alpha','body':'Simulation only. No files will be changed.'},None,True,True)); ub.pack_start(demo,False,False,0)
-    ub.pack_start(Gtk.Separator(),False,False,4)
-    grid.attach(ub,0,1,3,1); offset=2
    if group=='Colors':
     colorbook=Gtk.Notebook(); grid.attach(colorbook,0,0,3,1); self.colorbook=colorbook
     cards=Gtk.Grid(column_spacing=6,row_spacing=6); cards.set_column_homogeneous(True)
@@ -206,7 +247,8 @@ class Panel(Gtk.ApplicationWindow):
      inner=Gtk.Grid(column_spacing=10,row_spacing=8); inner.set_border_width(8); exp.add(inner); grid=inner
      continue
     a=ACTIONS[key]; label=Gtk.Label(label=NAMES.get(key,key.replace('_',' '))+(' *' if key in engine.LIVE_IMMUTABLE else ''),xalign=0)
-    label.set_line_wrap(True); label.set_max_width_chars(25); grid.attach(label,0,i,1,1)
+    label.set_line_wrap(True); label.set_max_width_chars(25)
+    if group!='Appearance': grid.attach(label,0,i,1,1)
     if key=='font':
      w=ChoiceButton(editable=True,font_preview=True)
      preferred=[line.split('\t')[0] for line in SCRIPT.with_name('font-support.tsv').read_text(encoding='utf-8').splitlines() if line.strip()]
@@ -221,13 +263,13 @@ class Panel(Gtk.ApplicationWindow):
       seen.add(name.casefold()); w.append(name,name); w.categories[name]='Other installed fonts'
      w.entry.set_placeholder_text('Installed or custom font')
     elif key=='charset':
-     w=ChoiceButton(editable=True)
+     w=ChoiceButton(editable=True,display_labels=True)
      categories={'ASCII':['standard','asciify','minimal','detailed','letters','technical','dense','levels70','terminal'], 'Shapes and blocks':['geometry','geometric','blocks','bullets','dots-fine','bars','bars-fine','quadrants','braille','braille-fine','stars'], 'Code and symbols':['binary','code','fish','circuit','circuit-fine','math','math-fine','numbers'], 'Japanese':['kanji','matrix','katakana']}
      for category,names in categories.items():
       for name in names:
        if name in engine.CHARSETS: w.append(name,name.replace('-',' ').title()); w.categories[name]=category; w.previews[name]=engine.CHARSETS[name]
      for name in sorted(set(engine.CHARSETS)-set(w.categories)):
-      w.append(name,name); w.categories[name]='Other'; w.previews[name]=engine.CHARSETS[name]
+      w.append(name,name.replace('-',' ').title()); w.categories[name]='Other'; w.previews[name]=engine.CHARSETS[name]
      w.entry.set_placeholder_text('Default or custom characters')
     elif a.choices:
      w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v).replace("-"," ").title()))) for v in a.choices if key!='cursor' or v in ('lantern','wake','gravity','off')]
@@ -239,7 +281,10 @@ class Panel(Gtk.ApplicationWindow):
     field=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); field.pack_start(w,False,False,0)
     hint=Gtk.Label(label=help_text,xalign=0); hint.set_line_wrap(True); hint.set_max_width_chars(62); hint.get_style_context().add_class('dim-label'); field.pack_start(hint,False,False,0); hint.set_no_show_all(True)
     attrs=Pango.AttrList(); attrs.insert(Pango.attr_scale_new(.85)); hint.set_attributes(attrs); hint.show()
-    grid.attach(field,1,i,1,1); self.widgets[key]=w; self.labels[key]=label; self.hints[key]=hint; self.fields[key]=field
+    if group=='Appearance':
+     field.pack_start(label,False,False,0); field.reorder_child(label,0); grid.attach(field,0,i,3,1)
+    else: grid.attach(field,1,i,1,1)
+    self.widgets[key]=w; self.labels[key]=label; self.hints[key]=hint; self.fields[key]=field
     if key in ('palette','gradient'):
      label.set_no_show_all(True); field.set_no_show_all(True)
     if key in COLORS:
@@ -251,29 +296,89 @@ class Panel(Gtk.ApplicationWindow):
     for caption,cb in [('Reload',self.reload),('Restore defaults',self.confirm_reset)]:
      button=Gtk.Button(label=caption); button.connect('clicked',cb); actions.pack_start(button,False,False,0)
     grid.attach(actions,0,i+1,3,1)
-  perf=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14); perf.set_border_width(20)
-  perf.pack_start(Gtk.Label(label='Real-time wallpaper performance',xalign=0),False,False,0)
+  game_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14); game_box.set_border_width(20)
   gaming=ChoiceButton()
   for key,label in [('off','Off'),('monitor','Pause affected monitor'),('all','Pause all monitors'),('reduce','Limit affected monitor to 5 FPS')]: gaming.append(key,label)
   self.widgets['gaming_mode']=gaming
-  perf.pack_start(Gtk.Label(label='Gaming Mode (experimental)',xalign=0),False,False,0)
-  perf.pack_start(gaming,False,False,0)
-  perf.pack_start(small_hint('KDE Wayland / GPU only. Fullscreen applications trigger the selected behavior. Apply and save to activate. CPU rendering is unaffected.'),False,False,0)
+  game_box.pack_start(Gtk.Label(label='Gaming Mode (experimental)',xalign=0),False,False,0)
+  game_box.pack_start(gaming,False,False,0)
+  game_box.pack_start(small_hint('KDE Wayland / GPU only. Fullscreen applications trigger the selected behavior. Apply and save to activate. CPU rendering is unaffected.'),False,False,0)
   delay=ChoiceButton()
   for key,label in [("0","Immediately"),("1","1 second"),("3","3 seconds"),("5","5 seconds")]: delay.append(key,label)
   self.widgets["gaming_resume_delay"]=delay
-  perf.pack_start(Gtk.Label(label="Resume delay",xalign=0),False,False,0)
-  perf.pack_start(delay,False,False,0)
-  perf.pack_start(small_hint("Wait before restoring normal rendering after fullscreen ends."),False,False,0)
+  game_box.pack_start(Gtk.Label(label="Resume delay",xalign=0),False,False,0)
+  game_box.pack_start(delay,False,False,0)
+  game_box.pack_start(small_hint("Wait before restoring normal rendering after fullscreen ends."),False,False,0)
   gaming.connect("changed",lambda *_: delay.set_sensitive(gaming.get_active_id()!="off"))
+  game_scroll=Gtk.ScrolledWindow(); game_scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC); game_scroll.add(game_box); add_page(game_scroll,'Gaming Mode')
+  perf=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14); perf.set_border_width(20)
+  perf.pack_start(Gtk.Label(label='Real-time wallpaper performance',xalign=0),False,False,0)
   self.perf_labels={}; self.cpu_previous=None
   for key,title in [('state','Engine status'),('gaming','Gaming Mode status'),('renderer','Renderer'),('screens','Monitors reporting data'),('fps','FPS per monitor'),('ms','Draw time per frame'),('cpu','Engine CPU (100% = one core)'),('ram','Resident memory (RAM)')]:
    line=Gtk.Box(spacing=12); line.pack_start(Gtk.Label(label=title,xalign=0),True,True,0)
-   value=Gtk.Label(label='—',xalign=1); line.pack_end(value,False,False,0); self.perf_labels[key]=value; perf.pack_start(line,False,False,0)
+   value=Gtk.Label(label='—',xalign=1); line.pack_end(value,False,False,0); self.perf_labels[key]=value; (game_box if key=='gaming' else perf).pack_start(line,False,False,0)
   hint=small_hint('Updated every second. FPS measures drawn frames, not frames presented by the compositor. GPU draw time measures CPU submission work, not actual GPU execution time. CPU and RAM exclude the GUI.'); perf.pack_start(hint,False,False,0)
-  perf_scroll=Gtk.ScrolledWindow(); perf_scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); perf_scroll.add(perf); book.append_page(perf_scroll,Gtk.Label(label='Performance'))
+  perf_scroll=Gtk.ScrolledWindow(); perf_scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); perf_scroll.add(perf); add_page(perf_scroll,'Performance')
+  ub=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=5)
+  ub.pack_start(Gtk.Label(label='Software Updates — '+updates.VERSION,xalign=0),False,False,0)
+  for k,label in [('auto','Check for updates automatically'),('pre','Include pre-releases')]:
+   toggle=Gtk.CheckButton(label=label); toggle.set_active(self.update_prefs[k]); toggle.connect('toggled',self.update_toggle,k); ub.pack_start(toggle,False,False,0)
+   ub.pack_start(small_hint({'auto':'Check GitHub once when opening the Control Center.','pre':'Include alpha, beta and release candidate versions.'}[k]),False,False,0)
+  self.update_button=Gtk.Button(label='Check for updates'); self.update_button.connect('clicked',lambda *_:self.check_updates(True)); ub.pack_start(self.update_button,False,False,0)
+  self.update_hint=small_hint('Last successful check: '+(self.update_prefs.get('last') or 'Never')); ub.pack_start(self.update_hint,False,False,0)
+  if os.environ.get('ASCIIWALL_TEST_UPDATE')=='1':
+   demo=Gtk.Button(label='Preview update dialog (test only)'); demo.connect('clicked',lambda *_:self.update_result({'tag_name':'v99.0.0-alpha','body':'Simulation only. No files will be changed.'},None,True,True)); ub.pack_start(demo,False,False,0)
+  ub.pack_start(Gtk.Separator(),False,False,4)
+  ub.set_border_width(10)
+  ub.pack_start(Gtk.Label(label='Changelog',xalign=0),False,False,0)
+  try: changes=SCRIPT.with_name('CHANGELOG.md').read_text(encoding='utf-8')
+  except (OSError,UnicodeError): changes='Local changelog is unavailable.'
+  changelog=Gtk.TextView(); changelog.set_editable(False); changelog.set_cursor_visible(False)
+  changelog.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+  changelog.set_name('asciiwall-changelog')
+  log_css=Gtk.CssProvider()
+  log_css.load_from_data(b'''
+  #asciiwall-changelog,
+  #asciiwall-changelog text {
+      background-color: transparent;
+      background-image: none;
+  }
+  ''')
+  Gtk.StyleContext.add_provider_for_screen(
+      self.get_screen(), log_css,
+      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+  changelog.set_left_margin(12); changelog.set_right_margin(12)
+  changelog.set_top_margin(8); changelog.set_bottom_margin(8)
+  buf=changelog.get_buffer()
+  buf.create_tag('version',weight=Pango.Weight.BOLD,scale=1.15,pixels_above_lines=10,pixels_below_lines=6)
+  buf.create_tag('heading',weight=Pango.Weight.BOLD,pixels_above_lines=8,pixels_below_lines=4)
+  buf.create_tag('bullet',left_margin=12,indent=-10,pixels_below_lines=4)
+  buf.create_tag('code',family='monospace',left_margin=12)
+  buf.create_tag('separator',scale=0.8)
+  in_code=False; seen_version=False
+  for line in changes.splitlines():
+   if line.strip().startswith('```'):
+    in_code=not in_code; continue
+   if in_code:
+    buf.insert_with_tags_by_name(buf.get_end_iter(),line+'\n','code'); continue
+   if line.strip()=='# Changelog': continue
+   if line.startswith('## '):
+    if seen_version: buf.insert_with_tags_by_name(buf.get_end_iter(),'────────────────────────\n','separator')
+    seen_version=True
+    buf.insert_with_tags_by_name(buf.get_end_iter(),line[3:]+'\n','version')
+   elif line.startswith('### '):
+    buf.insert_with_tags_by_name(buf.get_end_iter(),line[4:]+'\n','heading')
+   elif line.startswith('- '):
+    buf.insert_with_tags_by_name(buf.get_end_iter(),'• '+line[2:]+'\n','bullet')
+   else: buf.insert(buf.get_end_iter(),line+'\n')
+  log_scroll=Gtk.ScrolledWindow(); log_scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+  log_scroll.set_overlay_scrolling(False); log_scroll.set_min_content_height(120)
+  log_scroll.set_shadow_type(Gtk.ShadowType.IN); log_scroll.add(changelog)
+  ub.pack_start(log_scroll,True,True,0)
+  add_page(ub,'Updates')
+  sidebar.select_row(sidebar.get_row_at_index(0))
   GLib.timeout_add(1000,self.update_performance)
-  row=Gtk.Box(spacing=6); outer.pack_start(row,False,False,0)
+  row=Gtk.Box(spacing=6); row.set_margin_end(0); outer.pack_start(row,False,False,0)
   for label,cb in [('Apply and save',self.apply),('Start / restart',self.start),('Stop',self.stop)]:
    b=Gtk.Button(label=label); b.connect('clicked',cb); row.pack_start(b,True,True,0)
    if cb==self.apply: b.get_style_context().add_class('suggested-action')
@@ -506,7 +611,7 @@ class Panel(Gtk.ApplicationWindow):
     cr.move_to(px,py+size); cr.show_text(glyph)
   return False
  def values(self):
-  return {k: (w.entry.get_text() if k in ('font','charset') else w.get_active_id() if isinstance(w,ChoiceButton) else ('on' if w.get_active() else 'off') if isinstance(w,Gtk.CheckButton) else str(w.get_value()) if isinstance(w,Gtk.Scale) else w.get_text()) for k,w in self.widgets.items()}
+  return {k: (w.entry_value() if k in ('font','charset') else w.get_active_id() if isinstance(w,ChoiceButton) else ('on' if w.get_active() else 'off') if isinstance(w,Gtk.CheckButton) else str(w.get_value()) if isinstance(w,Gtk.Scale) else w.get_text()) for k,w in self.widgets.items()}
  def reload(self,*_):
   self.refresh_autostart()
   try: args=PARSER.parse_args(next(iter(running_engines().values()),[])+engine.pairs_to_tokens(engine.read_live_pairs()))
@@ -515,7 +620,9 @@ class Panel(Gtk.ApplicationWindow):
    v=getattr(args,k)
    if k=='cursor' and v in ('ripple','resonance','fluid'): v='wake'
    if k=='cursor' and v not in ('lantern','wake','gravity','off'): v='lantern'
-   if k in ('font','charset'): w.entry.set_text(str(v or ('monospace' if k=='font' else '')))
+   if k=='charset':
+    if not w.set_active_id(v): w.entry.set_text(str(v or ''))
+   elif k=='font': w.entry.set_text(str(v or 'monospace'))
    elif isinstance(w,ChoiceButton): w.set_active_id(str(v))
    elif isinstance(w,Gtk.CheckButton): w.set_active(bool(v))
    elif isinstance(w,Gtk.Scale): w.set_value(float(v))

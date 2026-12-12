@@ -77,13 +77,15 @@ The Control Center and wallpaper engine do not require root privileges.
 
 ## Control Center
 
-The graphical interface provides five tabs:
+The Control Center provides seven sections through native sidebar navigation:
 
 - **Appearance:** effects, finishes, characters, fonts and expandable advanced controls.
 - **Colors:** Standard, Gradient and Custom color pages.
 - **Interaction:** cursor effects and advanced mouse controls.
 - **Settings:** renderer, monitors, FPS and advanced engine settings.
-- **Performance:** real-time engine statistics.
+- **Gaming Mode:** fullscreen-aware rendering controls, resume delay and live gaming status.
+- **Performance:** real-time engine statistics and resource monitoring.
+- **Updates:** release checks, update preferences and integrated offline changelog.
 
 Most visual settings can be applied without restarting the wallpaper.
 
@@ -144,7 +146,7 @@ Recommended fonts are JetBrains Mono, Hack, Liberation Mono, DejaVu Sans Mono, N
 
 ## Performance
 
-The Performance tab provides real-time information about:
+The Performance section provides real-time information about:
 
 - Rendered FPS per monitor.
 - CPU usage.
@@ -185,7 +187,7 @@ Rendered FPS does not necessarily represent compositor presentation FPS. CPU-sid
 
 ## Gaming Mode (experimental)
 
-Gaming Mode is available in the Performance tab on KDE Plasma Wayland with the GPU renderer and Qt D-Bus command-line tool (`qdbus6` or `qdbus`). It is disabled by default and does not affect CPU rendering.
+Gaming Mode is available in its dedicated sidebar section on KDE Plasma Wayland with the GPU renderer and Qt D-Bus command-line tool (`qdbus6` or `qdbus`). It is disabled by default and does not affect CPU rendering.
 
 | Mode | Behavior |
 |---|---|
@@ -194,7 +196,7 @@ Gaming Mode is available in the Performance tab on KDE Plasma Wayland with the G
 | Pause all monitors | Suspend rendering on every monitor while fullscreen is detected |
 | Limit affected monitor to 5 FPS | Reduce rendering on affected monitors using a dedicated timer |
 
-Select a mode and a Resume delay (0, 1, 3 or 5 seconds; default 1), then click **Apply and save**. The delay applies when fullscreen ends, not when the connection fails. Status is displayed in Performance. The bridge checks script availability every five seconds, restores normal rendering on detected failure and attempts reconnection after approximately 30 seconds. A valid KWin report is required before fullscreen handling resumes. The watchdog cannot reliably detect a script that remains loaded but silently stops reporting events.
+Select a mode and a Resume delay (0, 1, 3 or 5 seconds; default 1), then click **Apply and save**. The delay applies when fullscreen ends, not when the connection fails. Status is displayed in the Gaming Mode section. The bridge checks script availability every five seconds, restores normal rendering on detected failure and attempts reconnection after approximately 30 seconds. A valid KWin report is required before fullscreen handling resumes. The watchdog cannot reliably detect a script that remains loaded but silently stops reporting events.
 
 CLI example: `python3 asciiwall.py --renderer gl --gaming-mode reduce --gaming-resume-delay 1`.
 
@@ -288,7 +290,7 @@ Features, performance and compatibility may change in future releases.
 
 ## Experimental GPU finishes
 
-Independent display finishes and optional multicolor gradient palettes are available in the Appearance and Colors tabs, respectively. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient retrowave`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
+Independent display finishes and optional multicolor gradient palettes are available in the Appearance and Colors sections, respectively. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient retrowave`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
 
 
 ## Experimental finish controls
@@ -297,7 +299,7 @@ Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finis
 
 ### Control Center interface update
 
-The Colors tab contains static standard palette cards and multicolor gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
+The Colors section contains static standard palette cards and multicolor gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
 
 ### Color selection
 
@@ -331,4 +333,4 @@ Radius sets the spatial influence; Gravity Strength controls bending; Core Compr
 
 ## Software updates
 
-The Control Center checks GitHub releases on startup (optional). Review release notes before approving an update. Installation requires Git, a clean checkout on `main` from the official repository, and a fast-forward release containing a matching `VERSION`. A backup branch is created before installation; local settings and presets are stored separately. Archive installations can check for releases but must be updated manually. Restart the Control Center and wallpaper after installation. Development branches are protected.
+The Updates section provides automatic and manual GitHub release checks, pre-release filtering and an integrated offline changelog. Automatic checks on startup are optional. Review release notes before approving an update. Installation requires Git, a clean checkout on `main` from the official repository, and a fast-forward release containing a matching `VERSION`. A backup branch is created before installation; local settings and presets are stored separately. Archive installations can check for releases but must be updated manually. Restart the Control Center and wallpaper after installation. Development branches are protected.
