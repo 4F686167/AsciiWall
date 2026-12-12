@@ -1,8 +1,9 @@
 """Release checks and conservative Git-based updates (no elevated privileges)."""
-import json, os, re, subprocess, sys, tempfile, hashlib
+import ast, json, os, re, shutil, subprocess, sys, tempfile, hashlib
 from datetime import datetime
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 ROOT = Path(__file__).resolve().parent
 REPO = 'https://github.com/4F686167/AsciiWall'
 API = 'https://api.github.com/repos/4F686167/AsciiWall/releases?per_page=100'
@@ -27,14 +28,35 @@ def save(data):
     try: tmp.replace(CONFIG)
     finally: tmp.unlink(missing_ok=True)
 
+def validate_api_url(url):
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or parsed.netloc != 'api.github.com':
+        raise RuntimeError('Unexpected release API URL.')
+
+class ReleaseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_api_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
 def check(pre=True):
-    with urlopen(Request(API,headers={'Accept':'application/vnd.github+json','User-Agent':'AsciiWall-ControlCenter'}),timeout=30) as r:
-        releases=json.loads(r.read(4_000_001))
+    validate_api_url(API)
+    opener = build_opener(ReleaseRedirect())
+    with opener.open(Request(API,headers={'Accept':'application/vnd.github+json','User-Agent':'AsciiWall-ControlCenter'}),timeout=30) as r:
+        validate_api_url(r.geturl())
+        payload = r.read(4_000_001)
+    if len(payload) > 4_000_000:
+        raise RuntimeError('Release response exceeds size limit.')
+    releases = json.loads(payload)
+    if not isinstance(releases, list):
+        raise RuntimeError('Unexpected release response.')
     candidates=[r for r in releases if not r.get('draft') and (pre or not r.get('prerelease')) and key(r.get('tag_name','')) and key(r['tag_name'])>key(VERSION)]
     return max(candidates,key=lambda r:key(r['tag_name']),default=None)
 
 def git(*args):
-    return subprocess.run(['git','-C',str(ROOT),*args],check=True,capture_output=True,text=True,timeout=90).stdout.strip()
+    executable = shutil.which('git', path=os.defpath)
+    if not executable:
+        raise RuntimeError('Git not found in system executable directories.')
+    return subprocess.run([executable,'-C',str(ROOT),*args],check=True,capture_output=True,text=True,timeout=90).stdout.strip()
 
 def eligible():
     if git('rev-parse','--show-toplevel') != str(ROOT): raise RuntimeError('Not a standalone Git checkout.')
@@ -69,10 +91,15 @@ def install(tag):
     target=git('rev-parse','FETCH_HEAD^{commit}')
     if git('show',target+':VERSION').strip()!=tag: raise RuntimeError('Release VERSION does not match its tag.')
     git('merge-base','--is-ancestor',old,target)
-    for name in ('asciiwall.py','asciiwall-gui.py','asciiwall_updates.py','asciiwall_autostart.py'):
-        compile(git('show',target+':'+name),name,'exec')
+    for name in ('asciiwall.py','asciiwall-gui.py','asciiwall_updates.py','asciiwall_autostart.py','asciiwall_gaming.py'):
+        # Parse without executing the candidate source.
+        source = git('show',target+':'+name)
+        tree = ast.parse(source, filename=name)
+        compile(tree, name, 'exec')  # Syntax and scope validation only; never executed.
     git('cat-file','-e',target+':assets/asciiwall.png')
     eligible()
+    if git('rev-parse','HEAD') != old:
+        raise RuntimeError('Checkout changed during update. Try again.')
     git('branch','asciiwall-backup-'+old[:12],old) if not git('branch','--list','asciiwall-backup-'+old[:12]) else None
     try:
         git('merge','--ff-only',target)

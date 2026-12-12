@@ -32,6 +32,7 @@ import random
 import signal
 import shutil
 import socket
+import stat
 import sys
 import time
 import threading
@@ -577,13 +578,20 @@ def make_effect(args, cols, rows, m, px_w, px_h):
 
 def hypr_socket():
     sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
-    if not sig:
+    if not sig or sig in (".", "..") or "/" in sig:
         return None
     rt = os.environ.get("XDG_RUNTIME_DIR")
-    for base in ([f"{rt}/hypr/{sig}"] if rt else []) + [f"/tmp/hypr/{sig}"]:
-        p = base + "/.socket.sock"
-        if os.path.exists(p):
-            return p
+    for base in ([f"{rt}/hypr/{sig}"] if rt else []) + [os.path.join("/tmp", "hypr", sig)]:
+        p = os.path.join(base, ".socket.sock")
+        try:
+            directory = os.lstat(base)
+            endpoint = os.lstat(p)
+            if (stat.S_ISDIR(directory.st_mode) and directory.st_uid == os.getuid()
+                    and not directory.st_mode & 0o022
+                    and stat.S_ISSOCK(endpoint.st_mode) and endpoint.st_uid == os.getuid()):
+                return p
+        except OSError:
+            continue
     return None
 
 
@@ -596,17 +604,28 @@ class HyprPointer:
 
     def poll(self):
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(0.05)
-            s.connect(self.path)
-            s.sendall(b"j/cursorpos")
-            data = b""
-            while True:
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-            s.close()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(0.05)
+                s.connect(self.path)
+                # Linux peer credentials verify the connected endpoint, not just its path.
+                import struct
+                _, uid, _ = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                if uid != os.getuid():
+                    return None
+                s.sendall(b"j/cursorpos")
+                data = b""
+                deadline = time.monotonic() + 0.05
+                while len(data) <= 16384:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                    s.settimeout(remaining)
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                if len(data) > 16384:
+                    return None
             j = json.loads(data)
             return float(j["x"]), float(j["y"])
         except (OSError, ValueError, KeyError):
@@ -835,7 +854,7 @@ def run_gtk(args):
                 return True
             dt = min(0.25, now - self.last_tick) if self.last_tick else 1.0 / 60
             self.last_tick = now
-            if cfg["cursor"] and pointer is not None and pointer.global_pos:
+            if pointer is not None and pointer.global_pos:
                 self.set_global_pointer(poll_pointer(now))
             region = None
             if self.trail is not None:
