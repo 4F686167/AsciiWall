@@ -97,6 +97,8 @@ def install(tag):
         tree = ast.parse(source, filename=name)
         compile(tree, name, 'exec')  # Syntax and scope validation only; never executed.
     git('cat-file','-e',target+':assets/asciiwall.png')
+    if git('cat-file','-s',target+':assets/blue-noise-r8.bin') != '16384':
+        raise RuntimeError('Invalid Blue Noise texture size in release.')
     eligible()
     if git('rev-parse','HEAD') != old:
         raise RuntimeError('Checkout changed during update. Try again.')

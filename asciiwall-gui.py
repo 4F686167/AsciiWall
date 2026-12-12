@@ -33,7 +33,31 @@ NAMES = {'effect':'Effect','palette':'Palette','color':'Primary color','accent':
 
 NAMES.update({"storage_mode":"Connection density source","storage_path":"Mount path","storage_interval":"Storage refresh (s)",'charset':'Character set','mark':'Element shape','texture':'ASCII texture','opacity':'Opacity','quiet':'Clear center area','bpm':'Manual tempo (BPM)','density':'Density','word':'Field effect text','warp':'Terrain warp','seed':'Terrain seed','style':'Contour style','spacing':'Contour spacing','line_width':'Band width','glow':'Glow intensity','min_level':'Minimum ramp level','glow_radius':'Glow radius','scale':'Terrain scale','image':'Image file','color_mode':'Image colors','rain_chars':'Rain characters','shimmer':'Image shimmer','invert':'Invert brightness','aa':'Text antialiasing','gl_es':'Use OpenGL ES','no_layer':'Disable Layer Shell','no_patch':'Disable partial updates','stats':'Log diagnostics to terminal'})
 CHOICES={'cursor':{'auto':'Automatic — effect default','trail':'Character trail','fluid':'Fluid distortion','lantern':'Lantern','off':'Off'},'pointer':{'auto':'Automatic (safe)','events':'Local events (KDE Wayland)','hyprland':'Hyprland','x11':'X11','none':'Off'},'renderer':{'auto':'Automatic','gl':'GPU — OpenGL','cpu':'CPU — Cairo'},'mark':{'glyph':'ASCII characters','dot':'Dots'},'texture':{'ramp':'Character ramp','letters':'Scattered letters'},'style':{'bands':'Glowing bands','lines':'Lines'},'aa':{'gray':'Antialiased','none':'Pixelated'},'color_mode':{'accent':'Custom color','full':'Original colors'}}
-HELP={'effect':'Choose an animated effect. Switching between CPU and GPU requires restarting the wallpaper.','palette':'Choose a preset. Custom colors below take precedence.','color':'Character color. Blank = use palette.','accent':'Accent color. Blank = use palette.','bg':'Background color. Blank = use palette.','font':'Choose an installed font or enter its name.','font_size':'Character size in pixels. Smaller = more characters.','speed':'1 = normal speed; 0 = stationary.','density':'Number of elements, especially rain and stars.','pointer':'On KDE Wayland, Local events enables interaction but may intercept clicks. Automatic is safer.','cursor':'Choose how the background responds to mouse movement (GPU).','trail_radius':'Mouse influence radius in pixels.','trail_fade':'Fade time in seconds. Higher = longer trail.','trail_color':'Custom trail color; blank = automatic.','fps':'Cursor/trail frame rate limit. 60 is a good starting point.','sim_fps':'CPU background update rate. Blank = automatic.','monitor':'Blank = all monitors; index starts at 0.','bpm':'0 disables tempo; used by Topographic and Ribbon.','image':'Path to the image used by the Image effect.','opacity':'0 = invisible; 1 = maximum opacity (GPU).','quiet':'0 = no clear area; 1 = clearer center (GPU).','charset':'Character set name or characters in density order. Blank = default.','trail':'Enables the character trail.'}
+HELP={
+    'effect':'Choose an animated effect. Switching between CPU and GPU requires restarting the wallpaper.',
+    'palette':'Choose a preset. Custom colors below take precedence.',
+    'color':'Character color. Blank = use palette.',
+    'accent':'Accent color. Blank = use palette.',
+    'bg':'Background color. Blank = use palette.',
+    'font':'Choose an installed font or enter its name.',
+    'font_size':'Character size in pixels. Smaller = more characters.',
+    'speed':'1 = normal speed; 0 = stationary.',
+    'density':'Number of elements, especially rain and stars.',
+    'pointer':'On KDE Wayland, Local events enables interaction but may intercept clicks. Automatic is safer.',
+    'cursor':'Choose how the background responds to mouse movement (GPU).',
+    'trail_radius':'Mouse influence radius in pixels.',
+    'trail_fade':'Fade time in seconds. Higher = longer trail.',
+    'trail_color':'Custom trail color; blank = automatic.',
+    'fps':'Cursor/trail frame rate limit. 60 is a good starting point.',
+    'sim_fps':'CPU background update rate. Blank = automatic.',
+    'monitor':'Blank = all monitors; index starts at 0.',
+    'bpm':'0 disables tempo; used by Topographic and Ribbon.',
+    'image':'Path to the image used by the Image effect.',
+    'opacity':'0 = invisible; 1 = maximum opacity (GPU).',
+    'quiet':'0 = no clear area; 1 = clearer center (GPU).',
+    'charset':'Character set name or characters in density order. Blank = default.',
+    'trail':'Enables the character trail.',
+}
 NAMES.update({'finish':'Finish (GPU)','gradient':'Gradient palette (GPU)'})
 HELP.update({"storage_mode":"Static or storage-reactive connections. Combined uses mounted local filesystems.","storage_path":"Mount point of the selected filesystem, e.g. /mnt/data.","storage_interval":"Seconds between storage queries.",'finish':'Independent GPU drawing style. Legacy preserves the existing shape setting. CPU effects ignore this option.','gradient':'Multicolor GPU palette. Overrides primary and accent colors; custom background still applies. Off restores the standard palette.'})
 NAMES['monitor_layout']='Monitor layout'
@@ -56,7 +80,33 @@ def effect_label(effect):
 
 HELP['effect']='GPU: recommended for smooth animation. CPU: may lag. Contour supports both; Automatic uses CPU. For GPU Contour, select GPU — OpenGL in Settings. Switching renderers requires a restart.'
 
-HELP.update({'mark': 'Choose ASCII glyphs or halftone dots in the Legacy GPU finish.', 'texture': 'Use a density-ordered character ramp or scattered letters lit by field intensity.', 'word': 'Text repeated in the GPU Field effect.', 'seed': 'Changes the generated terrain pattern without changing its scale.', 'style': 'Choose glowing contour bands or thin contour lines.', 'spacing': 'Average distance between contours, measured in character cells.', 'line_width': 'Half-width of contour bands in character cells.', 'glow': 'Strength of the background glow in contour bands; zero disables it.', 'min_level': 'Lowest character ramp level drawn in contour bands. Lower values include faint dots and may cost more CPU time.', 'glow_radius': 'Spread of contour-band glow in character cells.', 'scale': 'Terrain feature size; higher values produce larger features.', 'color_mode': 'Use a custom character color or the original source image colors.', 'rain_chars': 'Custom characters used by Rain; leave blank for the default set.', 'shimmer': 'Amount of animated brightness variation in Image; zero keeps it static.', 'invert': 'Reverse source image luminance, exchanging light and dark areas.', 'renderer': 'Automatic selects the effect default. GPU uses OpenGL; CPU uses Cairo. Restart to change.', 'aa': 'Smooth glyph edges with gray antialiasing or use sharp pixelated edges.', 'gl_es': 'Request OpenGL ES instead of desktop OpenGL. Restart required.', 'no_layer': 'Disable Wayland Layer Shell and use a regular desktop window fallback. Restart required.', 'no_patch': 'Disable differential CPU drawing updates if rendering artifacts occur. May increase drawing work.', 'fps': 'Maximum drawing frame rate; actual FPS depends on rendering and display timing.', 'sim_fps': 'CPU background simulation update rate; blank uses the effect default.', 'cursor': 'Choose Lantern, Wake, Gravity or Off. GPU only.', 'storage_mode': 'Static uses fixed connection density; Combined uses local mounted filesystems, System uses root, and Selected uses a chosen mount.', 'storage_interval': 'How often filesystem usage is sampled, in seconds; shorter intervals update more frequently.'})
+HELP.update({
+    'mark': 'Choose ASCII glyphs or halftone dots in the Legacy GPU finish.',
+    'texture': 'Use a density-ordered character ramp or scattered letters lit by field intensity.',
+    'word': 'Text repeated in the GPU Field effect.',
+    'seed': 'Changes the generated terrain pattern without changing its scale.',
+    'style': 'Choose glowing contour bands or thin contour lines.',
+    'spacing': 'Average distance between contours, measured in character cells.',
+    'line_width': 'Half-width of contour bands in character cells.',
+    'glow': 'Strength of the background glow in contour bands; zero disables it.',
+    'min_level': 'Lowest character ramp level drawn in contour bands. Lower values include faint dots and may cost more CPU time.',
+    'glow_radius': 'Spread of contour-band glow in character cells.',
+    'scale': 'Terrain feature size; higher values produce larger features.',
+    'color_mode': 'Use a custom character color or the original source image colors.',
+    'rain_chars': 'Custom characters used by Rain; leave blank for the default set.',
+    'shimmer': 'Amount of animated brightness variation in Image; zero keeps it static.',
+    'invert': 'Reverse source image luminance, exchanging light and dark areas.',
+    'renderer': 'Automatic selects the effect default. GPU uses OpenGL; CPU uses Cairo. Restart to change.',
+    'aa': 'Smooth glyph edges with gray antialiasing or use sharp pixelated edges.',
+    'gl_es': 'Request OpenGL ES instead of desktop OpenGL. Restart required.',
+    'no_layer': 'Disable Wayland Layer Shell and use a regular desktop window fallback. Restart required.',
+    'no_patch': 'Disable differential CPU drawing updates if rendering artifacts occur. May increase drawing work.',
+    'fps': 'Maximum drawing frame rate; actual FPS depends on rendering and display timing.',
+    'sim_fps': 'CPU background simulation update rate; blank uses the effect default.',
+    'cursor': 'Choose Lantern, Wake, Gravity or Off. GPU only.',
+    'storage_mode': 'Static uses fixed connection density; Combined uses local mounted filesystems, System uses root, and Selected uses a chosen mount.',
+    'storage_interval': 'How often filesystem usage is sampled, in seconds; shorter intervals update more frequently.',
+})
 
 SLIDERS = {'finish_intensity':(0,1,.05), 'mix_amount':(0,1,.05), 'font_size':(6,32,1), 'speed':(0,3,.1), 'opacity':(0,1,.05), 'quiet':(0,1,.05), 'density':(0,1,.05), 'trail_radius':(10,250,5), 'trail_fade':(.05,2,.05), 'warp':(0,10,.1)}
 NAMES.update({'gravity_strength':'Gravity Strength','gravity_horizon':'Core Compression','gravity_ring':'Ring Intensity','gravity_smoothness':'Smoothness (s)'})
