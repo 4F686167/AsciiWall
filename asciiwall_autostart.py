@@ -2,10 +2,10 @@
 """Manage the per-user XDG autostart entry without GTK or root."""
 import argparse
 import os
-from pathlib import Path
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 HELPER = Path(__file__).resolve()

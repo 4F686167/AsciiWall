@@ -22,20 +22,21 @@ Exemplos:
 """
 
 import argparse
-from pathlib import Path
 import fcntl
-from functools import lru_cache
 import json
 import math
 import os
 import random
-import signal
 import shutil
+import signal
 import socket
 import stat
 import sys
-import time
 import threading
+import time
+from contextlib import contextmanager
+from functools import lru_cache
+from pathlib import Path
 
 DEFAULT_CHARSET = " .:-=+*#%@"  # do mais vazio ao mais denso
 DEFAULT_RAIN_CHARS = "01abcdefghijklmnopqrstuvwxyz$+-*/=%\"'#&_(),.;:?!\\|{}<>[]^~"
@@ -716,8 +717,8 @@ def run_gtk(args):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gtk, Gdk, GLib
     import cairo
+    from gi.repository import Gdk, GLib, Gtk
 
     layer = None
     try:
@@ -1111,9 +1112,7 @@ def run_gtk(args):
 # ==========================================================================
 import ctypes as C
 import unicodedata
-from ctypes import byref, c_float, c_int, c_uint, c_void_p, c_char_p, POINTER
-
-from ctypes import c_ubyte
+from ctypes import POINTER, byref, c_char_p, c_float, c_int, c_uint, c_void_p
 
 GL_SIGS = {
     "glCreateShader": (c_uint, [c_uint]),
@@ -2105,7 +2104,7 @@ class GLRenderer:
         self.cols, self.rows = max(1, w_px // cw), max(1, h_px // ch)
         hdr = shader_header(self.es)
         preset = PRESETS.index(cfg["preset"])
-        self.field_prog = gl.compile_program(hdr + VS, hdr + "#define PRESET %d\n" % preset + FIELD_FS)
+        self.field_prog = gl.compile_program(hdr + VS, hdr + f"#define PRESET {preset:d}\n" + FIELD_FS)
         self.disp_prog = gl.compile_program(hdr + VS, hdr + DISPLAY_FS)
 
         self.ramp = cfg["charset"]
@@ -2129,7 +2128,7 @@ class GLRenderer:
         status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER)
         gl.glBindFramebuffer(GL_FRAMEBUFFER, prev.value)
         if status != GL_FRAMEBUFFER_COMPLETE:
-            raise RuntimeError("incomplete field framebuffer (0x%x)" % status)
+            raise RuntimeError(f"incomplete field framebuffer (0x{status:x})")
         vao = C.c_uint()
         gl.glGenVertexArrays(1, byref(vao))
         self.vao = vao.value
@@ -2302,7 +2301,8 @@ def make_atlas_glyph_fn(font, size_px, cw, ch):
         desc.set_family(font)
         desc.set_absolute_size(size_px * Pango.SCALE)
         pango = (Pango, PangoCairo, desc)
-    except Exception:
+    except Exception as e:
+        print(f"Warning: Pango initialization failed ({e}); using the basic Cairo API", file=sys.stderr)
         pango = None
 
     def tight(surf):
@@ -2311,7 +2311,7 @@ def make_atlas_glyph_fn(font, size_px, cw, ch):
         return b"".join(bytes(data[y * stride:y * stride + cw]) for y in range(ch))
 
     def via_pango(c):
-        Pango, PangoCairo, desc = pango
+        _Pango, PangoCairo, desc = pango
         surf = cairo.ImageSurface(cairo.FORMAT_A8, cw, ch)
         ctx = cairo.Context(surf)
         ctx.set_source_rgba(0, 0, 0, 1)
@@ -2338,7 +2338,7 @@ def make_atlas_glyph_fn(font, size_px, cw, ch):
         ctx.show_text(c)
         return tight(surf)
 
-    state = {"pango": pango is not None}
+    state = {"pango": pango is not None, "cairo_warned": False}
 
     def glyph(c):
         if state["pango"]:
@@ -2353,8 +2353,10 @@ def make_atlas_glyph_fn(font, size_px, cw, ch):
             out = via_toy(c)
             if len(out) == cw * ch:
                 return out
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            if not state["cairo_warned"]:
+                print(f"Warning: Cairo glyph rendering failed ({e}); using empty glyphs for failed characters", file=sys.stderr)
+                state["cairo_warned"] = True
         return bytes(cw * ch)
 
     return glyph
@@ -2465,10 +2467,13 @@ def storage_usage(mode, selected="/"):
     if mode in ("system", "selected"):
         path = "/" if mode == "system" else selected
         try:
-            if not os.path.ismount(path) and path != "/":
-                # Btrfs subvolume mounts may not satisfy ismount().
-                if path not in [m[1] for m in local_storage_mounts()]:
-                    return None
+            # Btrfs subvolume mounts may not satisfy ismount().
+            if (
+                not os.path.ismount(path)
+                and path != "/"
+                and path not in [m[1] for m in local_storage_mounts()]
+            ):
+                return None
             st = os.statvfs(path)
             return (st.f_blocks - st.f_bfree) / st.f_blocks if st.f_blocks else None
         except OSError:
@@ -2524,28 +2529,28 @@ def storage_device_removable(path):
 
 
 def make_gl_cfg(args):
-    return dict(
-        preset=args.effect, cursor=pick_cursor(args),
-        charset=args.charset_gl, mark=args.mark, texture=args.texture,
-        finish=args.finish, gradient=args.gradient_rgb,
-        finish_intensity=args.finish_intensity, finish_mix=args.finish_mix, mix_amount=args.mix_amount,
-        ink=args.rgb, accent=args.accent_rgb, bg=args.bg_rgb,
-        glow=0.8 * args.glow, opacity=max(0.0, min(1.0, args.opacity)),
-        speed=args.speed, bpm=max(0.0, min(300.0, args.bpm)), quiet=max(0.0, min(1.0, args.quiet)),
-        radius_px=args.trail_radius, fade=1.0 / max(0.05, args.trail_fade) * 0.55, word=args.word,
-        gravity_strength=args.gravity_strength,
-        gravity_horizon=args.gravity_horizon,
-        gravity_ring=args.gravity_ring,
-        gravity_smoothness=args.gravity_smoothness,
-        debug=args.stats)
+    return {
+        "preset": args.effect, "cursor": pick_cursor(args),
+        "charset": args.charset_gl, "mark": args.mark, "texture": args.texture,
+        "finish": args.finish, "gradient": args.gradient_rgb,
+        "finish_intensity": args.finish_intensity, "finish_mix": args.finish_mix, "mix_amount": args.mix_amount,
+        "ink": args.rgb, "accent": args.accent_rgb, "bg": args.bg_rgb,
+        "glow": 0.8 * args.glow, "opacity": max(0.0, min(1.0, args.opacity)),
+        "speed": args.speed, "bpm": max(0.0, min(300.0, args.bpm)), "quiet": max(0.0, min(1.0, args.quiet)),
+        "radius_px": args.trail_radius, "fade": 1.0 / max(0.05, args.trail_fade) * 0.55, "word": args.word,
+        "gravity_strength": args.gravity_strength,
+        "gravity_horizon": args.gravity_horizon,
+        "gravity_ring": args.gravity_ring,
+        "gravity_smoothness": args.gravity_smoothness,
+        "debug": args.stats}
 
 
 def run_gtk_gl(args):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gtk, Gdk, GLib
     import cairo
+    from gi.repository import Gdk, GLib, Gtk
 
     layer = None
     try:
@@ -2786,8 +2791,8 @@ def run_gtk_gl(args):
             if (w, h, sf) != self.size:
                 try:
                     m = make_cairo_metrics(args.font, args.font_size * sf)
-                    ch = max(6, int(round(m.cell_h)))
-                    cw = ch if is_wide(cfg["charset"]) else max(4, int(round(m.cell_w)))
+                    ch = max(6, round(m.cell_h))
+                    cw = ch if is_wide(cfg["charset"]) else max(4, round(m.cell_w))
                     atlas_data = cached_atlas(args.font, args.font_size * sf, cw, ch, cfg["charset"], LETTERS)
                     word_fn = make_word_fn(args.font, cfg["word"], cw, ch) if cfg["preset"] == "field" else None
                     self.renderer.setup(w * sf, h * sf, cw, ch, None, word_fn, atlas_data=atlas_data)
@@ -3314,7 +3319,7 @@ def run_doctor():
         import gi
         gi.require_version("Gtk", "3.0")
         gi.require_version("Gdk", "3.0")
-        from gi.repository import Gtk, Gdk
+        from gi.repository import Gdk, Gtk
         display = Gdk.Display.get_default()
         print(f"GTK: {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}")
         print(f"Backend GDK: {type(display).__name__ if display is not None else 'no graphical display'}")
@@ -3338,31 +3343,31 @@ def run_doctor():
 _perf_samples = {}
 
 def perf_sample(wall, renderer, fps, ms, w, h):
-    _perf_samples[id(wall)] = dict(renderer=renderer, fps=fps, ms=ms,
-                                  width=w, height=h, name=getattr(wall, "monitor_name", "Display"), timestamp=time.monotonic())
+    _perf_samples[id(wall)] = {"renderer": renderer, "fps": fps, "ms": ms,
+                                  "width": w, "height": h, "name": getattr(wall, "monitor_name", "Display"), "timestamp": time.monotonic()}
 
 def perf_publish(gaming_status="Unsupported (CPU)"):
     path = os.path.join(os.path.dirname(live_conf_path()), "performance.json")
     try:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(dict(pid=os.getpid(), timestamp=time.monotonic(),
-                           monitors=list(_perf_samples.values()), gaming_status=gaming_status), f)
+            json.dump({"pid": os.getpid(), "timestamp": time.monotonic(),
+                           "monitors": list(_perf_samples.values()), "gaming_status": gaming_status}, f)
         os.replace(tmp, path)
     except OSError:
         pass
     return True
 
+@contextmanager
 def instance_lock():
     path = os.path.join(os.path.dirname(live_conf_path()), "wallpaper.lock")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    lock = open(path, "a+")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        raise SystemExit("AsciiWall is already running.")
-    return lock
+    with open(path, "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("AsciiWall is already running.")
+        yield lock
 
 
 def main():

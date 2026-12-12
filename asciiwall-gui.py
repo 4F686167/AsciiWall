@@ -3,21 +3,28 @@
 import argparse
 import json
 import math
-import time
 import os
-import tempfile
-from pathlib import Path
+import signal
 import subprocess
 import sys
-import signal
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import ClassVar
+
 import gi
+
 gi.require_version('Gtk','3.0')
-from gi.repository import Gtk, Gdk, GLib, Pango, GObject
+gi.require_version('Gdk','3.0')
+import threading
+import webbrowser
+
+from gi.repository import Gdk, GLib, GObject, Gtk, Pango
+
 import asciiwall as engine
 import asciiwall_autostart as autostart
 import asciiwall_updates as updates
-import threading
-import webbrowser
 
 SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 PARSER = engine.build_parser()
@@ -138,7 +145,7 @@ def running_engines():
  return out
 
 class ChoiceButton(Gtk.Box):
- __gsignals__ = {'changed': (GObject.SignalFlags.RUN_FIRST, None, ())}
+ __gsignals__: ClassVar = {'changed': (GObject.SignalFlags.RUN_FIRST, None, ())}
  def __init__(self, editable=False, font_preview=False, display_labels=False):
   super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
   self.display_labels=display_labels; self.font_preview=font_preview; self.unavailable=set(); self.options=[]; self.previews={}; self.categories={}; self.active=None; self.entry=Gtk.Entry() if editable else None
@@ -338,7 +345,7 @@ class Panel(Gtk.ApplicationWindow):
     if key in ('palette','gradient'):
      label.set_no_show_all(True); field.set_no_show_all(True)
     if key in COLORS:
-     b=Gtk.ColorButton(); b.connect('color-set',lambda b,w=w: w.set_text('#%02x%02x%02x'%tuple(round(x*255) for x in (b.get_rgba().red,b.get_rgba().green,b.get_rgba().blue)))); grid.attach(b,2,i,1,1); self.color_buttons[key]=b
+     b=Gtk.ColorButton(); b.connect('color-set',lambda b,w=w: w.set_text('#{:02x}{:02x}{:02x}'.format(*tuple(round(x*255) for x in (b.get_rgba().red,b.get_rgba().green,b.get_rgba().blue))))); grid.attach(b,2,i,1,1); self.color_buttons[key]=b
    if group=='Colors':
     self.build_color_presets(grid,i+1)
    if group=='Settings':
@@ -447,8 +454,8 @@ class Panel(Gtk.ApplicationWindow):
   self.color_presets={}; self.presets_readable=True
   try:
    data=json.loads(self.preset_path.read_text(encoding='utf-8'))
-   if not isinstance(data,dict): raise ValueError('Invalid preset file')
-   for name,colors in data.items():
+   if not isinstance(data,dict): raise TypeError('Invalid preset file')
+   for colors in data.values():
     if not isinstance(colors,list) or len(colors)!=3 or not all(isinstance(c,str) for c in colors): raise ValueError('Invalid preset colors')
     for c in colors: engine.parse_color(c)
    self.color_presets=data
@@ -475,7 +482,7 @@ class Panel(Gtk.ApplicationWindow):
   raw=[self.widgets[k].get_text().strip() for k in ('color','accent','bg')]
   rgb=engine.parse_color(raw[0] or ink)
   values=[rgb,engine.parse_color(raw[1]) if raw[1] else engine.lighten(rgb,.55) if raw[0] else engine.parse_color(accent),engine.parse_color(raw[2] or bg)]
-  return ['#%02x%02x%02x'%tuple(round(x*255) for x in v) for v in values]
+  return ['#{:02x}{:02x}{:02x}'.format(*tuple(round(x*255) for x in v)) for v in values]
  def refresh_color_preview(self,*_):
   if not hasattr(self,'custom_preview'): return
   try:
@@ -679,7 +686,7 @@ class Panel(Gtk.ApplicationWindow):
    else: w.set_text('' if v is None else str(v))
   self.baseline=self.values(); self.colorbook.set_current_page(1 if self.widgets['gradient'].get_active_id()!='off' else 0); self.status.set_text('Wallpaper is running.' if running_engines() else 'Wallpaper is stopped. Click Start.')
  def call(self,args):
-  p=subprocess.run([sys.executable,str(SCRIPT),*args],capture_output=True,text=True)
+  p=subprocess.run([sys.executable,str(SCRIPT),*args],check=False,capture_output=True,text=True)
   self.status.set_text((p.stdout+'\n'+p.stderr).strip()); return p.returncode==0
  def apply(self,*_):
   vals=self.values(); changed=[k for k,v in vals.items() if v!=self.baseline.get(k) and k not in engine.LIVE_IMMUTABLE]
@@ -739,7 +746,7 @@ class Panel(Gtk.ApplicationWindow):
   self.update_busy=False; self.update_button.set_sensitive(True)
   if not demo:
    if not error:
-    self.update_prefs['last']=updates.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')
+    self.update_prefs['last']=datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')
     try: updates.save(self.update_prefs)
     except OSError as e: self.status.set_text(str(e))
    self.update_hint.set_text(('Check failed: '+error) if error else ('Last successful check: '+self.update_prefs['last']))

@@ -125,16 +125,16 @@ class Gaming:
                 loaded = bus.call_finish(result).unpack()[0]
                 if not loaded:
                     self.fail("KWin script unloaded")
-            except Exception:
-                self.fail()
+            except Exception as e:
+                self.fail(f"KWin health check failed: {e}")
         try:
             self.bus.call(self.owner, '/Scripting',
                           'org.kde.kwin.Scripting', 'isScriptLoaded',
                           GLib.Variant('(s)', (self.plugin,)),
                           GLib.VariantType.new('(b)'), Gio.DBusCallFlags.NONE,
                           3000, None, checked, None)
-        except Exception:
-            self.fail()
+        except Exception as e:
+            self.fail(f"Unable to request KWin health check: {e}")
         return True
 
     def fail(self, reason="D-Bus communication failed"):
@@ -213,10 +213,12 @@ class Gaming:
                     self.bus.call(self.owner, '/Scripting', 'org.kde.kwin.Scripting',
                                   'unloadScript', GLib.Variant('(s)', (self.plugin,)),
                                   None, Gio.DBusCallFlags.NONE, 3000, None, None, None)
-            except Exception: pass
+            except Exception as e:
+                print("[Gaming Mode] Script cleanup failed:", e, flush=True)
             if self.reg:
                 try: self.bus.unregister_object(self.reg)
-                except Exception: pass
+                except Exception as e:
+                    print("[Gaming Mode] D-Bus cleanup failed:", e, flush=True)
             if self.watch_id:
                 from gi.repository import Gio
                 Gio.bus_unwatch_name(self.watch_id)

@@ -1,9 +1,17 @@
 """Release checks and conservative Git-based updates (no elevated privileges)."""
-import ast, json, os, re, shutil, subprocess, sys, tempfile, hashlib
-from datetime import datetime
+import ast
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
 ROOT = Path(__file__).resolve().parent
 REPO = 'https://github.com/4F686167/AsciiWall'
 API = 'https://api.github.com/repos/4F686167/AsciiWall/releases?per_page=100'
@@ -48,7 +56,7 @@ def check(pre=True):
         raise RuntimeError('Release response exceeds size limit.')
     releases = json.loads(payload)
     if not isinstance(releases, list):
-        raise RuntimeError('Unexpected release response.')
+        raise TypeError('Unexpected release response.')
     candidates=[r for r in releases if not r.get('draft') and (pre or not r.get('prerelease')) and key(r.get('tag_name','')) and key(r['tag_name'])>key(VERSION)]
     return max(candidates,key=lambda r:key(r['tag_name']),default=None)
 
