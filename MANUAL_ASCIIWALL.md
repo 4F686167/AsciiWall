@@ -31,7 +31,7 @@ Palettes: amber, crimson, ember, forest, graphite, lavender, mint, mono, ocean, 
 
 The five tabs are Appearance, Colors, Interaction, Settings and Performance. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. Missing recommended fonts are marked Not installed. Run `bash install.sh --fonts-only --dry-run` to check them or `bash install.sh --fonts-only` to install them with confirmation. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage.
 
-Mouse options exposed in the GUI are Flashlight (`lantern`), Ripple (`ripple`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
+Mouse options exposed in the GUI are Lantern (`lantern`), Wake (`wake`), Gravity (`gravity`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
 
 ## Monitors and performance
 
@@ -86,16 +86,16 @@ The experimental KDE Native plugin is not included. The current package is alpha
 
 ## Experimental GPU finishes
 
-Choose Finish in Appearance and a gradient card in Colors → Gradient, or use `--set finish=bayer gradient=wrapped-sunset`. Available finishes: legacy, plain, chars, hybrid, grain, grad, bayer, dots. Legacy respects the existing mark option. Gradient off restores the standard palette. Gradient overrides ink/accent; custom background remains available. CPU effects ignore both settings. Restart the engine once after installing this update.
+Choose Finish in Appearance and a gradient card in Colors → Gradient, or use `--set finish=bayer gradient=retrowave`. Available finishes: legacy, plain, chars, hybrid, grain, grad, bayer, dots, blue-noise. Legacy respects the existing mark option. Gradient off restores the standard palette. Gradient overrides ink/accent; custom background remains available. CPU effects ignore both settings. Restart the engine once after installing this update.
 
 
 ## Experimental finish controls
 
-Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Wake is a speed-sensitive pointer distortion (GPU only). Ripple remains a separate background effect. Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
 
 ### Control Center interface update
 
-The Colors tab contains static standard palette cards and five-stop gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
+The Colors tab contains static standard palette cards and multicolor gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
 
 ### Color selection
 
@@ -116,3 +116,16 @@ In Appearance, select Constellation and choose a connection density source: Stat
 ```sh
 python3 asciiwall.py --set effect=constellation storage-mode=combined storage-interval=30
 ```
+
+
+## Named custom color presets
+
+Open Colors → Custom, choose the character, accent and background colors, enter a name and click Save preset. Saved cards appear below the Standard palettes and in Custom. Click a card to load it, then Apply and save. Loading a custom preset disables the gradient. Rename, replace and delete presets in Custom. Presets are stored in `$XDG_CONFIG_HOME/asciiwall/color-presets.json` (default `~/.config/asciiwall/color-presets.json`) and survive Restore defaults.
+
+## Gradient collection
+
+Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic, Nebula, Deep Ocean, Dracula, Nord, Solarized, Autumn and Prism. These are adapted themed ramps, not official theme implementations. Legacy gradient identifiers are accepted as aliases where applicable.
+
+## Gravity controls
+
+Radius sets the spatial influence; Gravity Strength controls bending; Core Compression controls the compressed center; Ring Intensity controls ring brightness; Smoothness controls cursor response smoothing. The legacy `--gravity-horizon` option remains supported (`--gravity-core-compression` is an alias). Legacy cursor names `ripple`, `resonance` and `fluid` resolve to Wake.

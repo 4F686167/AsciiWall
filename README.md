@@ -4,7 +4,7 @@ A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, 
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Experimental alpha — v0.2.0-alpha candidate
+**Development status:** Experimental alpha — v0.2.1-alpha candidate
 
 ## AI-generated development
 
@@ -16,11 +16,11 @@ The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciif
 
 - 15 GPU-accelerated visual effects.
 - Additional CPU-rendered effects.
-- 12 built-in color palettes.
+- 12 standard palettes, 16 gradient palettes and named custom presets.
 - Custom colors and monospace fonts.
 - Extended multi-monitor rendering.
 - Portrait and landscape monitor support.
-- Interactive flashlight cursor effect.
+- Lantern, Wake and Gravity cursor interactions.
 - Real-time configuration updates.
 - Graphical Control Center.
 - Static color palette swatches.
@@ -124,9 +124,10 @@ Changes to monitor layout or physical display configuration require an engine re
 
 The currently available interaction modes are:
 
-- **Flashlight:** highlights the animated wallpaper around the cursor.
-- **Ripple:** local waves around the cursor (GPU).
-- **Disabled:** disables cursor interaction.
+- **Lantern:** highlights the animated wallpaper around the cursor.
+- **Wake:** persistent expanding waves following cursor movement (GPU).
+- **Gravity:** spatial distortion with a compressed ASCII core and adjustable ring (GPU).
+- **Off:** disables cursor interaction.
 
 Trail, Fluid and Automatic interaction modes are temporarily unavailable while their visual quality and performance are being improved.
 
@@ -268,16 +269,16 @@ Features, performance and compatibility may change in future releases.
 
 ## Experimental GPU finishes
 
-Independent display finishes and optional five-stop gradient palettes are available in the Appearance and Colors tabs, respectively. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient wrapped-sunset`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
+Independent display finishes and optional multicolor gradient palettes are available in the Appearance and Colors tabs, respectively. Example: `python3 asciiwall.py --effect ribbon --finish bayer --gradient retrowave`. Defaults preserve the previous rendering. These features are experimental and GPU-only.
 
 
 ## Experimental finish controls
 
-Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Ripple is a local animated pointer distortion (GPU only). Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
+Blue Noise uses a static 128×128 threshold texture adapted from upstream. Finish intensity blends the selected finish with the smooth field; the optional Bayer or Blue Noise overlay has a separate mix amount. Wake is a speed-sensitive pointer distortion (GPU only). Ripple remains a separate background effect. Six additional character ramps are selectable in Appearance. Initial GPU execution and performance were tested on Fedora KDE Wayland with two monitors; other environments remain unverified.
 
 ### Control Center interface update
 
-The Colors tab contains static standard palette cards and five-stop gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
+The Colors tab contains static standard palette cards and multicolor gradient swatches. Appearance offers categorized character sets with static glyph samples; custom text remains supported. Finish descriptions and intensity labels adapt to the selected finish. Controls that do not apply to the selected rendering mode are hidden or disabled without clearing their saved values. No animated previews are used.
 
 ### Color selection
 
@@ -295,3 +296,16 @@ python3 asciiwall.py --set effect=constellation storage-mode=combined storage-in
 ### Automatic startup
 
 Enable **Settings > Start automatically on login** in the Control Center or accept the optional installer prompt. Uses per-user XDG Autostart; no root privileges required. See the manual for details.
+
+
+## Named custom color presets
+
+Open Colors → Custom, choose the character, accent and background colors, enter a name and click Save preset. Saved cards appear below the Standard palettes and in Custom. Click a card to load it, then Apply and save. Loading a custom preset disables the gradient. Rename, replace and delete presets in Custom. Presets are stored in `$XDG_CONFIG_HOME/asciiwall/color-presets.json` (default `~/.config/asciiwall/color-presets.json`) and survive Restore defaults.
+
+## Gradient collection
+
+Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic, Nebula, Deep Ocean, Dracula, Nord, Solarized, Autumn and Prism. These are adapted themed ramps, not official theme implementations. Legacy gradient identifiers are accepted as aliases where applicable.
+
+## Gravity controls
+
+Radius sets the spatial influence; Gravity Strength controls bending; Core Compression controls the compressed center; Ring Intensity controls ring brightness; Smoothness controls cursor response smoothing. The legacy `--gravity-horizon` option remains supported (`--gravity-core-compression` is an alias). Legacy cursor names `ripple`, `resonance` and `fluid` resolve to Wake.

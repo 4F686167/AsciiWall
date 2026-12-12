@@ -5,6 +5,7 @@ import json
 import math
 import time
 import os
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -21,22 +22,22 @@ ACTIONS = {a.dest:a for a in PARSER._actions if a.option_strings}
 GROUPS = {
  'Appearance': 'effect storage_mode storage_path storage_interval finish charset font finish_intensity font_size speed opacity | mark texture quiet bpm density word finish_mix mix_amount seed style spacing line_width glow min_level glow_radius scale image color_mode rain_chars shimmer invert',
  'Colors': 'gradient palette color accent bg',
- 'Interaction': 'cursor trail_radius | pointer',
+ 'Interaction': 'cursor trail_radius trail_fade gravity_strength gravity_horizon gravity_ring gravity_smoothness | pointer',
  'Settings': 'renderer monitor_layout fps monitor | sim_fps aa gl_es no_layer no_patch stats',
 }
 COLORS = {'color','accent','bg','trail_color'}
 NAMES = {'effect':'Effect','palette':'Palette','color':'Primary color','accent':'Accent','bg':'Background','font':'Font','font_size':'Font size','cursor':'Interaction','trail':'Trail enabled','trail_color':'Trail color','trail_radius':'Radius (px)','trail_fade':'Fade (s)','speed':'Speed','pointer':'Mouse capture','renderer':'Renderer','fps':'FPS','sim_fps':'Background FPS','monitor':'Monitor (blank = all)'}
 
 NAMES.update({"storage_mode":"Connection density source","storage_path":"Mount path","storage_interval":"Storage refresh (s)",'charset':'Character set','mark':'Element shape','texture':'ASCII texture','opacity':'Opacity','quiet':'Clear center area','bpm':'Manual tempo (BPM)','density':'Density','word':'Field effect text','warp':'Terrain warp','seed':'Terrain seed','style':'Contour style','spacing':'Contour spacing','line_width':'Band width','glow':'Glow intensity','min_level':'Minimum ramp level','glow_radius':'Glow radius','scale':'Terrain scale','image':'Image file','color_mode':'Image colors','rain_chars':'Rain characters','shimmer':'Image shimmer','invert':'Invert brightness','aa':'Text antialiasing','gl_es':'Use OpenGL ES','no_layer':'Disable Layer Shell','no_patch':'Disable partial updates','stats':'Log diagnostics to terminal'})
-CHOICES={'cursor':{'auto':'Automatic — effect default','trail':'Character trail','fluid':'Fluid distortion','lantern':'Flashlight — local illumination','off':'Off'},'pointer':{'auto':'Automatic (safe)','events':'Local events (KDE Wayland)','hyprland':'Hyprland','x11':'X11','none':'Off'},'renderer':{'auto':'Automatic','gl':'GPU — OpenGL','cpu':'CPU — Cairo'},'mark':{'glyph':'ASCII characters','dot':'Dots'},'texture':{'ramp':'Character ramp','letters':'Scattered letters'},'style':{'bands':'Glowing bands','lines':'Lines'},'aa':{'gray':'Antialiased','none':'Pixelated'},'color_mode':{'accent':'Custom color','full':'Original colors'}}
+CHOICES={'cursor':{'auto':'Automatic — effect default','trail':'Character trail','fluid':'Fluid distortion','lantern':'Lantern','off':'Off'},'pointer':{'auto':'Automatic (safe)','events':'Local events (KDE Wayland)','hyprland':'Hyprland','x11':'X11','none':'Off'},'renderer':{'auto':'Automatic','gl':'GPU — OpenGL','cpu':'CPU — Cairo'},'mark':{'glyph':'ASCII characters','dot':'Dots'},'texture':{'ramp':'Character ramp','letters':'Scattered letters'},'style':{'bands':'Glowing bands','lines':'Lines'},'aa':{'gray':'Antialiased','none':'Pixelated'},'color_mode':{'accent':'Custom color','full':'Original colors'}}
 HELP={'effect':'Choose an animated effect. Switching between CPU and GPU requires restarting the wallpaper.','palette':'Choose a preset. Custom colors below take precedence.','color':'Character color. Blank = use palette.','accent':'Accent color. Blank = use palette.','bg':'Background color. Blank = use palette.','font':'Choose an installed font or enter its name.','font_size':'Character size in pixels. Smaller = more characters.','speed':'1 = normal speed; 0 = stationary.','density':'Number of elements, especially rain and stars.','pointer':'On KDE Wayland, Local events enables interaction but may intercept clicks. Automatic is safer.','cursor':'Choose how the background responds to mouse movement (GPU).','trail_radius':'Mouse influence radius in pixels.','trail_fade':'Fade time in seconds. Higher = longer trail.','trail_color':'Custom trail color; blank = automatic.','fps':'Cursor/trail frame rate limit. 60 is a good starting point.','sim_fps':'CPU background update rate. Blank = automatic.','monitor':'Blank = all monitors; index starts at 0.','bpm':'0 disables tempo; used by Topographic and Ribbon.','image':'Path to the image used by the Image effect.','opacity':'0 = invisible; 1 = maximum opacity (GPU).','quiet':'0 = no clear area; 1 = clearer center (GPU).','charset':'Character set name or characters in density order. Blank = default.','trail':'Enables the character trail.'}
 NAMES.update({'finish':'Finish (GPU)','gradient':'Gradient palette (GPU)'})
-HELP.update({"storage_mode":"Static or storage-reactive connections. Combined uses mounted local filesystems.","storage_path":"Mount point of the selected filesystem, e.g. /mnt/data.","storage_interval":"Seconds between storage queries.",'finish':'Independent GPU drawing style. Legacy preserves the existing shape setting. CPU effects ignore this option.','gradient':'Five-stop GPU palette. Overrides primary and accent colors; custom background still applies. Off restores the standard palette.'})
+HELP.update({"storage_mode":"Static or storage-reactive connections. Combined uses mounted local filesystems.","storage_path":"Mount point of the selected filesystem, e.g. /mnt/data.","storage_interval":"Seconds between storage queries.",'finish':'Independent GPU drawing style. Legacy preserves the existing shape setting. CPU effects ignore this option.','gradient':'Multicolor GPU palette. Overrides primary and accent colors; custom background still applies. Off restores the standard palette.'})
 NAMES['monitor_layout']='Monitor layout'
 CHOICES['monitor_layout']={'independent':'Independent','extended':'Extended — GPU','primary':'Primary only'}
 HELP['monitor_layout']='Extended: continuous GPU field (except Field); restart required. CPU: use Independent or Primary only.'
-HELP['cursor']='Flashlight illuminates the background; Ripple distorts the field around the pointer. GPU only.'
-CHOICES['cursor']['ripple']='Ripple — local waves'
+HELP['cursor']='Lantern illuminates the field; Wake leaves a persistent distortion along the cursor path. GPU only.'
+CHOICES['cursor']['wake']='Wake'
 NAMES.update({'finish_intensity':'Finish intensity','finish_mix':'Dither overlay','mix_amount':'Overlay intensity'})
 HELP.update({'finish_intensity':'Blend the selected finish with the smooth field. Legacy is unchanged.','finish_mix':'Optional Bayer or Blue Noise overlay.','mix_amount':'Blend strength of the optional overlay.'})
 HELP['stats']='Shows diagnostics in the terminal. The Performance tab works even when this option is off.'
@@ -52,7 +53,19 @@ def effect_label(effect):
 
 HELP['effect']='GPU: recommended for smooth animation. CPU: may lag. Contour supports both; Automatic uses CPU. For GPU Contour, select GPU — OpenGL in Settings. Switching renderers requires a restart.'
 
+HELP.update({'mark': 'Choose ASCII glyphs or halftone dots in the Legacy GPU finish.', 'texture': 'Use a density-ordered character ramp or scattered letters lit by field intensity.', 'word': 'Text repeated in the GPU Field effect.', 'seed': 'Changes the generated terrain pattern without changing its scale.', 'style': 'Choose glowing contour bands or thin contour lines.', 'spacing': 'Average distance between contours, measured in character cells.', 'line_width': 'Half-width of contour bands in character cells.', 'glow': 'Strength of the background glow in contour bands; zero disables it.', 'min_level': 'Lowest character ramp level drawn in contour bands. Lower values include faint dots and may cost more CPU time.', 'glow_radius': 'Spread of contour-band glow in character cells.', 'scale': 'Terrain feature size; higher values produce larger features.', 'color_mode': 'Use a custom character color or the original source image colors.', 'rain_chars': 'Custom characters used by Rain; leave blank for the default set.', 'shimmer': 'Amount of animated brightness variation in Image; zero keeps it static.', 'invert': 'Reverse source image luminance, exchanging light and dark areas.', 'renderer': 'Automatic selects the effect default. GPU uses OpenGL; CPU uses Cairo. Restart to change.', 'aa': 'Smooth glyph edges with gray antialiasing or use sharp pixelated edges.', 'gl_es': 'Request OpenGL ES instead of desktop OpenGL. Restart required.', 'no_layer': 'Disable Wayland Layer Shell and use a regular desktop window fallback. Restart required.', 'no_patch': 'Disable differential CPU drawing updates if rendering artifacts occur. May increase drawing work.', 'fps': 'Maximum drawing frame rate; actual FPS depends on rendering and display timing.', 'sim_fps': 'CPU background simulation update rate; blank uses the effect default.', 'cursor': 'Choose Lantern, Wake, Gravity or Off. GPU only.', 'storage_mode': 'Static uses fixed connection density; Combined uses local mounted filesystems, System uses root, and Selected uses a chosen mount.', 'storage_interval': 'How often filesystem usage is sampled, in seconds; shorter intervals update more frequently.'})
+
 SLIDERS = {'finish_intensity':(0,1,.05), 'mix_amount':(0,1,.05), 'font_size':(6,32,1), 'speed':(0,3,.1), 'opacity':(0,1,.05), 'quiet':(0,1,.05), 'density':(0,1,.05), 'trail_radius':(10,250,5), 'trail_fade':(.05,2,.05), 'warp':(0,10,.1)}
+NAMES.update({'gravity_strength':'Gravity Strength','gravity_horizon':'Core Compression','gravity_ring':'Ring Intensity','gravity_smoothness':'Smoothness (s)'})
+HELP.update({'gravity_strength':'Controls how strongly the ASCII field bends around the cursor.','gravity_horizon':'Controls the strength and extent of the central ASCII compression.','gravity_ring':'Brightness of the ring around the compressed core.','gravity_smoothness':'Time constant for cursor following; zero follows instantly.'})
+SLIDERS.update({'gravity_strength':(0,2,.05),'gravity_horizon':(.05,.5,.01),'gravity_ring':(0,1,.05),'gravity_smoothness':(0,.3,.01)})
+
+
+def small_hint(message):
+ hint=Gtk.Label(label=message,xalign=0); hint.set_line_wrap(True); hint.set_max_width_chars(62)
+ hint.get_style_context().add_class('dim-label'); attrs=Pango.AttrList(); attrs.insert(Pango.attr_scale_new(.85)); hint.set_attributes(attrs)
+ return hint
+
 
 def running_engines():
  out={}
@@ -138,7 +151,9 @@ class Panel(Gtk.ApplicationWindow):
    if group=='Settings':
     self.autostart_toggle=Gtk.CheckButton(label='Start automatically on login')
     self.autostart_toggle.set_tooltip_text('Launch the wallpaper after login. Changes take effect immediately.')
-    grid.attach(self.autostart_toggle,0,0,3,1); offset=1
+    auto_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); auto_box.pack_start(self.autostart_toggle,False,False,0)
+    auto_box.pack_start(small_hint('Launch the wallpaper after login. Changes take effect immediately.'),False,False,0)
+    grid.attach(auto_box,0,0,3,1); offset=1
    if group=='Colors':
     colorbook=Gtk.Notebook(); grid.attach(colorbook,0,0,3,1); self.colorbook=colorbook
     cards=Gtk.Grid(column_spacing=6,row_spacing=6); cards.set_column_homogeneous(True)
@@ -148,15 +163,23 @@ class Panel(Gtk.ApplicationWindow):
      box.pack_start(area,True,True,0); box.pack_start(Gtk.Label(label=name.title()),False,False,0); button.add(box)
      button.connect('clicked',self.pick_palette,name); self.swatches[name]=button
      cards.attach(button,n%3,n//3,1,1)
-    colorbook.append_page(cards,Gtk.Label(label='Standard'))
+    standard_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6); standard_box.pack_start(small_hint('Choose a preset for background, character and accent colors. Custom colors override the preset.'),False,False,0); standard_box.pack_start(cards,False,False,0)
+    standard_box.pack_start(Gtk.Separator(),False,False,4)
+    standard_box.pack_start(Gtk.Label(label='Custom Presets',xalign=0),False,False,0)
+    self.home_preset_hint=small_hint('Create named presets in the Custom tab.')
+    standard_box.pack_start(self.home_preset_hint,False,False,0)
+    self.home_preset_grid=Gtk.Grid(column_spacing=6,row_spacing=6); self.home_preset_grid.set_column_homogeneous(True)
+    standard_box.pack_start(self.home_preset_grid,False,False,0)
+    colorbook.append_page(standard_box,Gtk.Label(label='Standard'))
     gradients=Gtk.Grid(column_spacing=6,row_spacing=6); gradients.set_column_homogeneous(True)
-    for n,(name,colors) in enumerate(engine.GRADIENT_PALETTES.items()):
+    for n,(name,colors) in enumerate([("off", None), *engine.GRADIENT_PALETTES.items()]):
      button=Gtk.ToggleButton(); content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=2)
      if colors:
       area=Gtk.DrawingArea(); area.set_size_request(80,26); area.connect('draw',self.draw_gradient,colors); content.pack_start(area,True,True,0)
      caption=Gtk.Label(label=name.replace('-',' ').title().replace('Wcag','WCAG')); caption.set_line_wrap(True); caption.set_max_width_chars(18); content.pack_start(caption,False,False,0); button.add(content)
      button.connect('clicked',self.pick_gradient,name); self.gradient_swatches[name]=button; gradients.attach(button,n%3,n//3,1,1)
-    colorbook.append_page(gradients,Gtk.Label(label='Gradient'))
+    gradient_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6); gradient_box.pack_start(small_hint('GPU only: maps field intensity to a multicolor ramp. Off restores standard colors; custom background still applies.'),False,False,0); gradient_box.pack_start(gradients,False,False,0)
+    colorbook.append_page(gradient_box,Gtk.Label(label='Gradient'))
     custom=Gtk.Grid(column_spacing=10,row_spacing=8); custom.set_border_width(8)
     colorbook.append_page(custom,Gtk.Label(label='Custom'))
     grid=custom
@@ -190,7 +213,7 @@ class Panel(Gtk.ApplicationWindow):
       w.append(name,name); w.categories[name]='Other'; w.previews[name]=engine.CHARSETS[name]
      w.entry.set_placeholder_text('Default or custom characters')
     elif a.choices:
-     w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v).replace("-"," ").title()))) for v in a.choices if key!='cursor' or v in ('lantern','ripple','off')]
+     w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v).replace("-"," ").title()))) for v in a.choices if key!='cursor' or v in ('lantern','wake','gravity','off')]
     elif key in SLIDERS:
      lo,hi,step=SLIDERS[key]; w=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,lo,hi,step); w.set_digits(2 if step<.1 else 1); w.set_value_pos(Gtk.PositionType.RIGHT)
     elif isinstance(a.default,bool): w=Gtk.CheckButton(label='Enabled')
@@ -198,11 +221,14 @@ class Panel(Gtk.ApplicationWindow):
     w.set_hexpand(True); help_text=HELP.get(key,a.help or NAMES.get(key,key)); w.set_tooltip_text(help_text); label.set_tooltip_text(help_text)
     field=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); field.pack_start(w,False,False,0)
     hint=Gtk.Label(label=help_text,xalign=0); hint.set_line_wrap(True); hint.set_max_width_chars(62); hint.get_style_context().add_class('dim-label'); field.pack_start(hint,False,False,0); hint.set_no_show_all(True)
+    attrs=Pango.AttrList(); attrs.insert(Pango.attr_scale_new(.85)); hint.set_attributes(attrs); hint.show()
     grid.attach(field,1,i,1,1); self.widgets[key]=w; self.labels[key]=label; self.hints[key]=hint; self.fields[key]=field
     if key in ('palette','gradient'):
      label.set_no_show_all(True); field.set_no_show_all(True)
     if key in COLORS:
      b=Gtk.ColorButton(); b.connect('color-set',lambda b,w=w: w.set_text('#%02x%02x%02x'%tuple(round(x*255) for x in (b.get_rgba().red,b.get_rgba().green,b.get_rgba().blue)))); grid.attach(b,2,i,1,1); self.color_buttons[key]=b
+   if group=='Colors':
+    self.build_color_presets(grid,i+1)
    if group=='Settings':
     actions=Gtk.Box(spacing=6)
     for caption,cb in [('Reload',self.reload),('Restore defaults',self.confirm_reset)]:
@@ -214,7 +240,7 @@ class Panel(Gtk.ApplicationWindow):
   for key,title in [('state','Engine status'),('renderer','Renderer'),('screens','Monitors reporting data'),('fps','FPS per monitor'),('ms','Draw time per frame'),('cpu','Engine CPU (100% = one core)'),('ram','Resident memory (RAM)')]:
    line=Gtk.Box(spacing=12); line.pack_start(Gtk.Label(label=title,xalign=0),True,True,0)
    value=Gtk.Label(label='—',xalign=1); line.pack_end(value,False,False,0); self.perf_labels[key]=value; perf.pack_start(line,False,False,0)
-  hint=Gtk.Label(label='Updated every second. FPS measures drawn frames, not frames presented by the compositor. GPU draw time measures CPU submission work, not actual GPU execution time. CPU and RAM exclude the GUI.',xalign=0); hint.set_line_wrap(True); perf.pack_start(hint,False,False,0)
+  hint=small_hint('Updated every second. FPS measures drawn frames, not frames presented by the compositor. GPU draw time measures CPU submission work, not actual GPU execution time. CPU and RAM exclude the GUI.'); perf.pack_start(hint,False,False,0)
   perf_scroll=Gtk.ScrolledWindow(); perf_scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); perf_scroll.add(perf); book.append_page(perf_scroll,Gtk.Label(label='Performance'))
   GLib.timeout_add(1000,self.update_performance)
   row=Gtk.Box(spacing=6); outer.pack_start(row,False,False,0)
@@ -229,6 +255,114 @@ class Panel(Gtk.ApplicationWindow):
   for key in ('finish','finish_mix','mark','texture','cursor','gradient','renderer','effect','storage_mode'):
    self.widgets[key].connect('changed',self.sync_controls)
   self.sync_palette(); self.sync_gradient(); self.sync_controls()
+  self.refresh_color_preview()
+ def build_color_presets(self,grid,row):
+  self.preset_path=Path(engine.live_conf_path()).with_name('color-presets.json')
+  self.color_presets={}; self.presets_readable=True
+  try:
+   data=json.loads(self.preset_path.read_text(encoding='utf-8'))
+   if not isinstance(data,dict): raise ValueError('Invalid preset file')
+   for name,colors in data.items():
+    if not isinstance(colors,list) or len(colors)!=3 or not all(isinstance(c,str) for c in colors): raise ValueError('Invalid preset colors')
+    for c in colors: engine.parse_color(c)
+   self.color_presets=data
+  except FileNotFoundError: pass
+  except (OSError,ValueError,TypeError): self.presets_readable=False
+  panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+  panel.pack_start(Gtk.Separator(),False,False,0)
+  panel.pack_start(Gtk.Label(label='Custom color presets',xalign=0),False,False,0)
+  panel.pack_start(small_hint('Save the current three colors as a named preset. Loading a preset turns off the gradient; Apply and save updates the wallpaper.'),False,False,0)
+  self.custom_preview=Gtk.DrawingArea(); self.custom_preview.set_size_request(160,70)
+  self.custom_preview.connect('draw',self.draw_custom_preview); panel.pack_start(self.custom_preview,False,False,0)
+  self.preset_name=Gtk.Entry(); self.preset_name.set_placeholder_text('Preset name'); self.preset_name.set_max_length(80)
+  actions=Gtk.Box(spacing=6); actions.pack_start(self.preset_name,True,True,0)
+  save=Gtk.Button(label='Save preset'); save.connect('clicked',self.save_color_preset); actions.pack_start(save,False,False,0); panel.pack_start(actions,False,False,0)
+  self.preset_grid=Gtk.Grid(column_spacing=6,row_spacing=6); self.preset_grid.set_column_homogeneous(True); panel.pack_start(self.preset_grid,False,False,0)
+  grid.attach(panel,0,row,3,1)
+  for key in ('color','accent','bg','palette'):
+   self.widgets[key].connect('changed',self.refresh_color_preview)
+  self.rebuild_color_presets()
+  if not self.presets_readable:
+   save.set_sensitive(False); panel.pack_start(small_hint('Preset file could not be read. It has not been overwritten.'),False,False,0)
+ def current_custom_colors(self):
+  ink,accent,bg=engine.PALETTES.get(self.widgets['palette'].get_active_id(),engine.PALETTES['graphite'])
+  raw=[self.widgets[k].get_text().strip() for k in ('color','accent','bg')]
+  rgb=engine.parse_color(raw[0] or ink)
+  values=[rgb,engine.parse_color(raw[1]) if raw[1] else engine.lighten(rgb,.55) if raw[0] else engine.parse_color(accent),engine.parse_color(raw[2] or bg)]
+  return ['#%02x%02x%02x'%tuple(round(x*255) for x in v) for v in values]
+ def refresh_color_preview(self,*_):
+  if not hasattr(self,'custom_preview'): return
+  try:
+   colors=self.current_custom_colors()
+   for key,color in zip(('color','accent','bg'),colors):
+    rgba=Gdk.RGBA(); rgba.parse(color); self.color_buttons[key].set_rgba(rgba)
+  except ValueError: pass
+  self.custom_preview.queue_draw()
+ def draw_custom_preview(self,w,cr):
+  try: colors=self.current_custom_colors()
+  except ValueError: return False
+  return self.draw_swatch(w,cr,colors)
+ def persist_color_presets(self,data):
+  if not self.presets_readable: return False
+  temp=None
+  try:
+   self.preset_path.parent.mkdir(parents=True,exist_ok=True)
+   with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self.preset_path.parent,delete=False) as f:
+    temp=Path(f.name); json.dump(data,f,ensure_ascii=False,indent=2); f.write('\n')
+   os.replace(temp,self.preset_path)
+  except OSError as e:
+   if temp is not None:
+    try: temp.unlink(missing_ok=True)
+    except OSError: pass
+   self.status.set_text('Could not save presets: '+str(e)); return False
+  self.color_presets=data; self.rebuild_color_presets(); return True
+ def preset_confirm(self,message):
+  d=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.QUESTION,buttons=Gtk.ButtonsType.OK_CANCEL,text=message)
+  result=d.run(); d.destroy(); return result==Gtk.ResponseType.OK
+ def save_color_preset(self,*_):
+  name=self.preset_name.get_text().strip()
+  if not name: self.status.set_text('Enter a preset name.'); return
+  try: colors=self.current_custom_colors()
+  except ValueError: self.status.set_text('Enter valid hexadecimal colors.'); return
+  if name in self.color_presets and not self.preset_confirm('Replace preset '+name+'?'): return
+  if self.persist_color_presets({**self.color_presets,name:colors}): self.status.set_text('Preset saved: '+name)
+ def load_color_preset(self,button,name):
+  self.widgets['gradient'].set_active_id('off')
+  for key,color in zip(('color','accent','bg'),self.color_presets[name]): self.widgets[key].set_text(color)
+  self.preset_name.set_text(name); self.refresh_color_preview(); self.status.set_text('Preset loaded. Click Apply and save to use it.')
+ def rename_color_preset(self,button,name):
+  d=Gtk.Dialog(title='Rename preset',transient_for=self,modal=True); d.add_button('Cancel',Gtk.ResponseType.CANCEL); d.add_button('Rename',Gtk.ResponseType.OK)
+  entry=Gtk.Entry(); entry.set_max_length(80); entry.set_text(name); d.get_content_area().pack_start(entry,False,False,8); d.show_all(); result=d.run(); new=entry.get_text().strip(); d.destroy()
+  if result!=Gtk.ResponseType.OK or new==name: return
+  if not new or new in self.color_presets: self.status.set_text('Choose a new, unique preset name.'); return
+  data={new if k==name else k:v for k,v in self.color_presets.items()}
+  if self.persist_color_presets(data): self.preset_name.set_text(new); self.status.set_text('Preset renamed.')
+ def delete_color_preset(self,button,name):
+  if not self.preset_confirm('Delete preset '+name+'?'): return
+  if self.persist_color_presets({k:v for k,v in self.color_presets.items() if k!=name}):
+   if self.preset_name.get_text()==name: self.preset_name.set_text('')
+   self.status.set_text('Preset deleted.')
+ def rebuild_color_presets(self):
+  for child in self.preset_grid.get_children(): self.preset_grid.remove(child)
+  for i,(name,colors) in enumerate(sorted(self.color_presets.items(),key=lambda item:item[0].casefold())):
+   card=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); button=Gtk.Button(); content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3)
+   area=Gtk.DrawingArea(); area.set_size_request(100,48); area.connect('draw',self.draw_swatch,colors); content.pack_start(area,False,False,0)
+   label=Gtk.Label(label=name); label.set_line_wrap(True); label.set_max_width_chars(20); content.pack_start(label,False,False,0); button.add(content); button.connect('clicked',self.load_color_preset,name); card.pack_start(button,False,False,0)
+   controls=Gtk.Box(spacing=3)
+   for caption,callback in [('Rename',self.rename_color_preset),('Delete',self.delete_color_preset)]:
+    b=Gtk.Button(label=caption); b.connect('clicked',callback,name); controls.pack_start(b,True,True,0)
+   card.pack_start(controls,False,False,0); self.preset_grid.attach(card,i%3,i//3,1,1)
+  self.preset_grid.show_all()
+  for child in self.home_preset_grid.get_children(): self.home_preset_grid.remove(child)
+  for i,(name,colors) in enumerate(sorted(self.color_presets.items(),key=lambda item:item[0].casefold())):
+   button=Gtk.Button(); content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=2)
+   area=Gtk.DrawingArea(); area.set_size_request(80,36); area.connect('draw',self.draw_swatch,colors)
+   content.pack_start(area,True,True,0)
+   label=Gtk.Label(label=name); label.set_ellipsize(Pango.EllipsizeMode.END); label.set_max_width_chars(20)
+   content.pack_start(label,False,False,0); button.add(content); button.set_tooltip_text(name)
+   button.connect('clicked',self.load_color_preset,name); self.home_preset_grid.attach(button,i%3,i//3,1,1)
+  self.home_preset_hint.set_text('Select a saved palette. Manage presets in the Custom tab.' if self.color_presets else 'No saved presets yet. Create one in the Custom tab.')
+  self.home_preset_grid.show_all()
  def startup_tokens(self):
   return engine.pairs_to_tokens([(k.replace('_','-'),v) for k,v in self.values().items() if k in engine.LIVE_IMMUTABLE and v!=''])
  def refresh_autostart(self):
@@ -276,7 +410,10 @@ class Panel(Gtk.ApplicationWindow):
   enable('texture',glyphs); enable('charset',glyphs and (not gpu or value('texture')!='letters'))
   for b in self.gradient_swatches.values(): b.set_sensitive(gpu)
   enable('trail_radius',gpu and value('cursor')!='off')
+  enable('trail_fade',gpu and value('cursor')=='wake')
+  for key in ('gravity_strength','gravity_horizon','gravity_ring','gravity_smoothness'): enable(key,gpu and value('cursor')=='gravity')
   enable('cursor',gpu)
+  self.hints['trail_radius'].set_text('Controls the radius of the gravitational field in pixels.' if value('cursor')=='gravity' else HELP['trail_radius'])
   enable('bpm',gpu and effect in ('topographic','ribbon'))
   enable('storage_mode',gpu and effect=='constellation')
   enable('storage_path',gpu and effect=='constellation' and value('storage_mode')=='selected')
@@ -286,7 +423,7 @@ class Panel(Gtk.ApplicationWindow):
   enable('image',effect=='image'); enable('color_mode',effect=='image'); enable('shimmer',effect=='image'); enable('rain_chars',effect=='rain')
   self.widgets['finish'].set_tooltip_text(descriptions.get(finish,HELP['finish']))
   self.widgets['finish_intensity'].set_tooltip_text(self.hints['finish_intensity'].get_text())
-  self.hints['cursor'].set_text({'lantern':'Local illumination around the pointer.','ripple':'Circular waves around the pointer.','off':'Mouse interaction disabled.'}.get(value('cursor'),HELP['cursor']))
+  self.hints['cursor'].set_text({'lantern':'Local illumination around the pointer.','wake':'A persistent wave-like trail follows cursor movement; faster motion produces stronger distortion.','gravity':'Compresses the ASCII field into a singularity with a luminous ring.','off':'Mouse interaction disabled.'}.get(value('cursor'),HELP['cursor']))
  def update_performance(self):
   values={k:'—' for k in self.perf_labels}; engines=running_engines()
   values['state']='Running' if engines else 'Stopped'
@@ -344,7 +481,8 @@ class Panel(Gtk.ApplicationWindow):
   except (ValueError,SystemExit,argparse.ArgumentError) as e: self.status.set_text('Invalid configuration: '+str(e)); return
   for k,w in self.widgets.items():
    v=getattr(args,k)
-   if k=='cursor' and v not in ('lantern','ripple','off'): v='lantern'
+   if k=='cursor' and v in ('ripple','resonance','fluid'): v='wake'
+   if k=='cursor' and v not in ('lantern','wake','gravity','off'): v='lantern'
    if k in ('font','charset'): w.entry.set_text(str(v or ('monospace' if k=='font' else '')))
    elif isinstance(w,ChoiceButton): w.set_active_id(str(v))
    elif isinstance(w,Gtk.CheckButton): w.set_active(bool(v))
@@ -366,7 +504,7 @@ class Panel(Gtk.ApplicationWindow):
   return ok
  def confirm_reset(self,*_):
   dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.QUESTION,buttons=Gtk.ButtonsType.OK_CANCEL,text='Restore default settings?')
-  dialog.format_secondary_text('Saved customizations will be removed.'); response=dialog.run(); dialog.destroy()
+  dialog.format_secondary_text('Wallpaper settings will be reset. Named color presets will be kept.'); response=dialog.run(); dialog.destroy()
   if response==Gtk.ResponseType.OK: self.reset()
  def reset(self,*_):
   if self.call(['--set','reset']): self.reload()

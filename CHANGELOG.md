@@ -1,11 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.2.1-alpha — release candidate
 
-- Add optional per-user XDG autostart through the installer and Control Center.
-
-- Remove Swell, Estuary, Shockwave and Zine; migrate saved effect selections to supported alternatives.
-- Redesign Constellation with a local star network, smooth motion, twinkling and distance-faded connections.
+- Remove Swell, Estuary, Shockwave and Zine, with saved-effect migration.
+- Redesign Constellation and add optional storage-reactive connection density.
+- Add optional XDG autostart and Control Center integration.
+- Cache GL uniforms, reuse duplicate glyph rasterizations, skip redundant empty trail uploads, detach linked shaders and reduce buffer copies and duplicate cleanup.
+- Add Wake and Gravity with a compressed ASCII singularity core; retain Lantern and Off. Legacy cursor aliases remain supported.
+- Add English setting descriptions throughout the Control Center.
+- Replace the gradient collection with 16 themed multicolor ramps and legacy aliases.
+- Add named persistent custom color presets with static previews below Standard palettes and management in Custom.
+- Reject malformed hexadecimal colors and handle temporary preset-file cleanup failures.
+- Refresh README and manual.
 
 ## v0.2.0-alpha — release candidate 2
 

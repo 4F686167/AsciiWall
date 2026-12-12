@@ -47,8 +47,8 @@ def parse_color(s):
     s = s.strip().lstrip("#")
     if len(s) == 3:
         s = "".join(c * 2 for c in s)
-    if len(s) != 6:
-        raise ValueError(f"cor invalida: {s!r}")
+    if len(s) != 6 or any(c not in "0123456789abcdefABCDEF" for c in s):
+        raise ValueError(f"Invalid hexadecimal color: {s!r}")
     return tuple(int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
 
 
@@ -1103,6 +1103,7 @@ GL_SIGS = {
     "glDeleteShader": (None, [c_uint]),
     "glCreateProgram": (c_uint, []),
     "glAttachShader": (None, [c_uint, c_uint]),
+    "glDetachShader": (None, [c_uint, c_uint]),
     "glLinkProgram": (None, [c_uint]),
     "glGetProgramiv": (None, [c_uint, c_uint, POINTER(c_int)]),
     "glGetProgramInfoLog": (None, [c_uint, c_int, POINTER(c_int), c_char_p]),
@@ -1246,6 +1247,9 @@ class GL:
                 log = C.create_string_buffer(4096)
                 self.glGetProgramInfoLog(program, 4096, None, log)
                 raise RuntimeError("link error:\n" + log.value.decode(errors="replace"))
+            # Linked executables do not require the original shader objects.
+            self.glDetachShader(program, vertex)
+            self.glDetachShader(program, fragment)
             return program
         except Exception:
             if program:
@@ -1546,14 +1550,36 @@ BLUE_NOISE_R8 = base64.b64decode(
 )  # Adapted from asciify-engine src/studio/blue-noise.ts (MIT).
 
 FINISHES = ("legacy", "plain", "chars", "hybrid", "grain", "grad", "bayer", "dots", "blue-noise")
-GRADIENT_PALETTES = {'thermal-violet': ('#1a1a1c', '#4d44c4', '#6aa0b0', '#5d851e', '#d2f5ea'), 'thermal-lime': ('#1a1a1c', '#357a1c', '#e63c28', '#5e6cff', '#8cf2f6'), 'thermal-prism': ('#1a1a1c', '#c9431e', '#269a57', '#2596f3', '#dcf6ff'), 'wrapped-hyper': ('#080710', '#4321c8', '#ff2a85', '#1ed760', '#f7ff6b'), 'wrapped-sunset': ('#120711', '#991862', '#ff3b30', '#ff9f1c', '#fff4d6'), 'wrapped-cyan': ('#050a14', '#16347a', '#00d4ff', '#cdf564', '#f0fff4'), 'wrapped-aura': ('#0d0816', '#5e35b1', '#ff5ea8', '#ff9966', '#ffefc4'), 'wrapped-acid': ('#07080a', '#1638f5', '#f02997', '#1ed760', '#f4f7ec'), 'wrapped-solar': ('#0b090a', '#4c1dff', '#ff4f17', '#ffcb2e', '#fff8e6'), 'aurora': ('#0c1630', '#2563eb', '#8b5cf6', '#c4b5fd', '#e0f2fe'), 'ember': ('#1c0c07', '#c2410c', '#f97316', '#fbbf24', '#fff7ed'), 'cobalt': ('#071326', '#0369a1', '#38bdf8', '#93c5fd', '#f0f9ff'), 'cyanotype': ('#061124', '#10346e', '#2d76d6', '#8ec7fa', '#f0f7ff'), 'riso-vermilion': ('#140907', '#7a190e', '#e8481e', '#f5ac6e', '#fcf3e8'), 'phosphor': ('#040906', '#0b381e', '#17a354', '#69ff9f', '#e8fff0'), 'editorial-ink': ('#f4f1ea', '#d6cfc2', '#8f887b', '#383530', '#121110'), 'wcag-cobalt': ('#0a0b0f', '#0529b2', '#5b92fd', '#e89906', '#fefcfd'), 'wcag-amber': ('#0a0b0f', '#4d20c1', '#ae3b11', '#fc9e0b', '#f6fefe'), 'wcag-teal': ('#0a0b0f', '#104d81', '#2f9ffa', '#fa950e', '#e9fdfe'), 'wcag-paper': ('#f5f2eb', '#8f90fe', '#1c25c2', '#c34808', '#121217')}
+GRADIENT_PALETTES = {
+    'matrix': ('#090b10', '#008f11', '#00ff41', '#b6ffb6'),
+    'retrowave': ('#090b10', '#7028e4', '#ff2975', '#ff901f', '#ffd319'),
+    'cyberpunk': ('#090b10', '#00d9ff', '#a600ff', '#ff005c', '#fcee09'),
+    'vaporwave': ('#090b10', '#b967ff', '#ff71ce', '#01cdfe', '#05ffa1'),
+    'miami': ('#090b10', '#00c9b7', '#55efff', '#ff79c6', '#ff467e'),
+    'aurora': ('#090b10', '#4056f4', '#00c9a7', '#8dff85'),
+    'inferno': ('#090b10', '#9d174d', '#f12711', '#ff8800', '#ffe259'),
+    'glacier': ('#090b10', '#3454d1', '#00b4d8', '#90e0ef', '#e0fbfc'),
+    'toxic': ('#090b10', '#6929c4', '#c5ff00', '#fff94c'),
+    'nebula': ('#090b10', '#4338ca', '#9333ea', '#e879f9', '#fdba74'),
+    'deep-ocean': ('#090b10', '#1649a8', '#008dab', '#00e5b0'),
+    'dracula': ('#090b10', '#bd93f9', '#ff79c6', '#ff5555', '#ffb86c'),
+    'nord': ('#090b10', '#5e81ac', '#88c0d0', '#a3be8c', '#ebcb8b'),
+    'solarized': ('#090b10', '#268bd2', '#2aa198', '#859900', '#b58900', '#cb4b16'),
+    'autumn': ('#090b10', '#728c45', '#d4a017', '#e76f51', '#9b2226'),
+    'prism': ('#090b10', '#ff4040', '#ffb000', '#dfff00', '#00e5a0', '#008cff', '#a855f7'),
+}
+GRADIENT_ALIASES = {'thermal-violet': 'nebula', 'thermal-lime': 'toxic', 'thermal-prism': 'prism', 'wrapped-hyper': 'cyberpunk', 'wrapped-sunset': 'retrowave', 'wrapped-cyan': 'glacier', 'wrapped-aura': 'nebula', 'wrapped-acid': 'cyberpunk', 'wrapped-solar': 'retrowave', 'ember': 'inferno', 'cobalt': 'glacier', 'cyanotype': 'glacier', 'riso-vermilion': 'inferno', 'phosphor': 'matrix', 'editorial-ink': 'nord', 'wcag-cobalt': 'solarized', 'wcag-amber': 'retrowave', 'wcag-teal': 'deep-ocean', 'wcag-paper': 'solarized'}
+
+def normalize_gradient(value):
+    return GRADIENT_ALIASES.get(value, value)
+
 
 PRESETS = ["fluid", "drift", "halo", "caustics", "contour", "ripple", "mesh",
            "interference", "constellation", "cascade", "capillary",
            "aurora", "topographic", "ribbon", "field"]
 # preset com resposta propria do cursor (cursor "auto")
 OWN_CURSOR = {"ripple", "capillary"}
-CURSOR_MODES = {"off": 0, "trail": 1, "fluid": 2, "lantern": 3, "own": 4, "ripple": 5}
+CURSOR_MODES = {"off": 0, "trail": 1, "fluid": 2, "lantern": 3, "own": 4, "ripple": 5, "resonance": 5, "wake": 5, "gravity": 6}
 
 # --------------------------------------------------------------------------
 # Shaders
@@ -1967,15 +1993,25 @@ void main(){
   vec2 qs = q;
   if (uCursor == 2) qs += fluidWarp(q);
   if (uCursor == 5) {
-    vec2 delta = q-uPtr.xy;
-    float r = length(delta);
     float radius = max(uRadius, 0.0001);
-    float d = r / (radius * 2.4);
-    float phase = d * 18.0 - t * 7.0;
-    float envelope = exp(-d * d * 1.5) * uPtr.z;
-    float wave = sin(phase) * envelope;
-    cursorRing = smoothstep(0.25, 0.85, sin(phase)) * envelope;
-    qs += delta/max(r,0.0001)*wave*radius*0.45;
+    vec2 displacement = vec2(0.0);
+    for (int i = 0; i < 24; ++i) {
+      vec4 p = uTrail[i];
+      if (p.w <= 0.0) break;
+      vec2 delta = q - p.xy;
+      float r = length(delta);
+      float age = p.z;
+      float lifetime = clamp(0.55 / uFade * 3.0, 0.3, 3.0);
+      float fade = 1.0 - smoothstep(0.0, lifetime, age);
+      float d = r / radius - age * 5.0;
+      if (abs(d) > 2.5 || fade <= 0.0) continue;
+      float envelope = exp(-d*d*0.85) * fade * p.w;
+      float wave = cos(d * 4.5) * envelope;
+      displacement += delta / max(r, 0.0001) * wave * radius * 0.48;
+      cursorRing += max(0.0, wave) * 0.38;
+    }
+    qs += clamp(displacement, vec2(-radius*1.4), vec2(radius*1.4));
+    cursorRing = clamp(cursorRing, 0.0, 1.0);
   }
 
 #if PRESET == 0
@@ -2048,17 +2084,24 @@ uniform vec3  uAccent;
 uniform vec3  uBg;
 uniform float uOpacity;
 uniform float uGlow;
+uniform vec3 uGravityPtr;
+uniform float uGravityRadius, uGravityStrength, uGravityHorizon, uGravityRing;
 in vec2 vUv;
 out vec4 oColor;
 
 float hash21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
+uniform int uStopCount;
+uniform vec3 uStop5;
+uniform vec3 uStop6;
 vec3 gradientInk(float t){
-  float x = clamp(t, 0.0, 1.0)*4.0;
+  float x = clamp(t, 0.0, 1.0)*float(uStopCount-1);
   if(x < 1.0) return mix(uStop0,uStop1,x);
   if(x < 2.0) return mix(uStop1,uStop2,x-1.0);
-  if(x < 3.0) return mix(uStop2,uStop3,x-2.0);
-  return mix(uStop3,uStop4,x-3.0);
+  if(x < 3.0 || uStopCount == 4) return mix(uStop2,uStop3,clamp(x-2.0,0.0,1.0));
+  if(x < 4.0 || uStopCount == 5) return mix(uStop3,uStop4,clamp(x-3.0,0.0,1.0));
+  if(x < 5.0 || uStopCount == 6) return mix(uStop4,uStop5,clamp(x-4.0,0.0,1.0));
+  return mix(uStop5,uStop6,clamp(x-5.0,0.0,1.0));
 }
 float bayer4(ivec2 p){
   int x=p.x & 3, y=p.y & 3;
@@ -2068,7 +2111,26 @@ float bayer4(ivec2 p){
 }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);          // pixels, topo = 0
+  float ring = 0.0;
+  vec2 originalP = p;
+  if (uGravityPtr.z > 0.0) {
+    vec2 delta = p - uGravityPtr.xy;
+    float radius = max(uGravityRadius, 1.0);
+    float r = length(delta) / radius;
+    float h = uGravityHorizon;
+    float edge = max(1.5 / radius, 0.008);
+    float falloff = 1.0 - smoothstep(h, 1.0, r);
+    float bend = uGravityStrength * 0.32 * falloff * falloff / max(r + h, 0.15);
+    p += delta * bend * uGravityPtr.z;
+    // Inverse radial sampling compresses the actual ASCII content, not a black mask.
+    float core = 1.0 - smoothstep(0.0, h, r);
+    float compression = 1.0 + 12.0 * h * core * core * uGravityPtr.z;
+    p += delta * (compression - 1.0);
+    float band = (r-h-edge*2.0) / max(0.045, edge);
+    ring = exp(-band*band) * uGravityRing * uGravityPtr.z;
+  }
   vec2 gridPx = uGrid * uCell;
+  if (uGravityPtr.z > 0.0 && (ring > 0.0 || any(notEqual(p, originalP)))) p = clamp(p, vec2(0.0), max(vec2(0.0), gridPx - vec2(0.01)));
   vec3 col = uBg;
   if (p.x < gridPx.x && p.y < gridPx.y){
     ivec2 c = ivec2(floor(p / uCell));
@@ -2117,6 +2179,10 @@ void main(){
     }
     col = mix(col, ink, clamp(coverage * uOpacity, 0.0, 1.0));
   }
+  if (uGravityPtr.z > 0.0) {
+    vec3 ringInk = uGradient == 1 ? gradientInk(0.85) : uAccent;
+    col = mix(col, ringInk, ring * 0.8 * uOpacity);
+  }
   oColor = vec4(col, 1.0);
 }
 """
@@ -2139,11 +2205,14 @@ def build_atlas(ramp, letters, cw, ch, glyph_fn):
     n = max(len(ramp), len(letters))
     width, height = n * cw, 2 * ch
     buf = bytearray(width * height)
+    glyphs = {}
     for row, text in enumerate((ramp, letters)):
         for i, c in enumerate(text):
             if c == " ":
                 continue
-            g = glyph_fn(c)
+            if c not in glyphs:
+                glyphs[c] = glyph_fn(c)
+            g = glyphs[c]
             for y in range(ch):
                 start = (row * ch + y) * width + i * cw
                 buf[start:start + cw] = g[y * cw:(y + 1) * cw]
@@ -2171,6 +2240,8 @@ class GLRenderer:
         self.trail_buffer = (c_float * 96)()
         self.view = None
         self._locs = {}
+        self._uniform_values = {}
+        self._trail_active = None
         self.field_prog = self.disp_prog = 0
         self.atlas_tex = self.word_tex = self.field_tex = self.noise_tex = 0
         self.fbo = self.vao = 0
@@ -2183,6 +2254,16 @@ class GLRenderer:
             v = self._locs[key] = self.gl.glGetUniformLocation(prog, name.encode())
         return v
 
+    def _uniform(self, setter, prog, name, *values):
+        # Uniform values persist until the program is relinked or deleted.
+        key = (prog, name)
+        if self._uniform_values.get(key) == values:
+            return
+        loc = self._loc(prog, name)
+        if loc >= 0:
+            getattr(self.gl, setter)(loc, *values)
+        self._uniform_values[key] = values
+
     def _tex(self, w, h, fmt_internal, fmt, data, linear):
         gl = self.gl
         t = C.c_uint()
@@ -2194,7 +2275,7 @@ class GLRenderer:
         gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
         gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
         gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-        buf = C.create_string_buffer(data, len(data)) if data is not None else None
+        buf = C.c_char_p(data) if data is not None else None
         gl.glTexImage2D(GL_TEXTURE_2D, 0, fmt_internal, w, h, 0, fmt, GL_UNSIGNED_BYTE,
                         C.cast(buf, C.c_void_p) if buf is not None else None)
         return t.value
@@ -2258,9 +2339,12 @@ class GLRenderer:
         ox, oy, total_w, total_h = self.view or (0, 0, w_logical, h_logical)
         aspect = total_w / float(total_h)
         arr = self.trail_buffer
-        C.memset(arr, 0, C.sizeof(arr))
-        for i, (x, y, age) in enumerate(trail[:24]):
-            arr[i * 4:i * 4 + 4] = (((x + ox) / total_w - 0.5) * aspect, (y + oy) / total_h - 0.5, age, 1.0)
+        if trail or self._trail_active is not False:
+            C.memset(arr, 0, C.sizeof(arr))
+            for i, point in enumerate(trail[:24]):
+                x, y, age = point[:3]
+                strength = point[3] if len(point) > 3 else 1.0
+                arr[i * 4:i * 4 + 4] = (((x + ox) / total_w - 0.5) * aspect, (y + oy) / total_h - 0.5, age, strength)
         px, py, pon = 0.0, 0.0, 0.0
         if ptr is not None:
             px, py, pon = ((ptr[0] + ox) / total_w - 0.5) * aspect, (ptr[1] + oy) / total_h - 0.5, 1.0
@@ -2270,21 +2354,25 @@ class GLRenderer:
         gl.glViewport(0, 0, self.cols, self.rows)
         p = self.field_prog
         gl.glUseProgram(p)
-        gl.glUniform2f(self._loc(p, "uGrid"), self.cols * total_w / w_logical, self.rows * total_h / h_logical)
-        gl.glUniform4f(self._loc(p, "uView"), ox / total_w, oy / total_h, w_logical / total_w, h_logical / total_h)
-        gl.glUniform1f(self._loc(p, "uAspect"), aspect)
-        gl.glUniform1f(self._loc(p, "uTime"), t * cfg["speed"])
-        gl.glUniform1f(self._loc(p, "uQuiet"), cfg["quiet"])
-        gl.glUniform1f(self._loc(p, "uBpm"), cfg["bpm"])
-        gl.glUniform1f(self._loc(p, "uStorage"), cfg.get("storage_level", -1.0))
-        gl.glUniform1i(self._loc(p, "uCursor"), cfg["cursor"])
-        gl.glUniform4fv(self._loc(p, "uTrail"), 24, arr)
-        gl.glUniform3f(self._loc(p, "uPtr"), px, py, pon)
-        gl.glUniform1f(self._loc(p, "uRadius"), cfg["radius_px"] / float(total_h))
-        gl.glUniform1f(self._loc(p, "uFade"), cfg["fade"])
+        self._uniform("glUniform2f", p, "uGrid", self.cols * total_w / w_logical, self.rows * total_h / h_logical)
+        self._uniform("glUniform4f", p, "uView", ox / total_w, oy / total_h, w_logical / total_w, h_logical / total_h)
+        self._uniform("glUniform1f", p, "uAspect", aspect)
+        self._uniform("glUniform1f", p, "uTime", t * cfg["speed"])
+        self._uniform("glUniform1f", p, "uQuiet", cfg["quiet"])
+        self._uniform("glUniform1f", p, "uBpm", cfg["bpm"])
+        self._uniform("glUniform1f", p, "uStorage", cfg.get("storage_level", -1.0))
+        self._uniform("glUniform1i", p, "uCursor", cfg["cursor"])
+        if trail or self._trail_active is not False:
+            loc = self._loc(p, "uTrail")
+            if loc >= 0:
+                gl.glUniform4fv(loc, 24, arr)
+            self._trail_active = bool(trail)
+        self._uniform("glUniform3f", p, "uPtr", px, py, pon)
+        self._uniform("glUniform1f", p, "uRadius", cfg["radius_px"] / float(total_h))
+        self._uniform("glUniform1f", p, "uFade", cfg["fade"])
         gl.glActiveTexture(GL_TEXTURE2)
         gl.glBindTexture(GL_TEXTURE_2D, self.word_tex)
-        gl.glUniform1i(self._loc(p, "uWord"), 2)
+        self._uniform("glUniform1i", p, "uWord", 2)
         gl.glDrawArrays(GL_TRIANGLES, 0, 3)
 
         # passe 2: caracteres
@@ -2298,29 +2386,47 @@ class GLRenderer:
         gl.glBindTexture(GL_TEXTURE_2D, self.atlas_tex)
         gl.glActiveTexture(GL_TEXTURE2)
         gl.glBindTexture(GL_TEXTURE_2D, self.noise_tex)
-        gl.glUniform1i(self._loc(d, "uBlueNoise"), 2)
-        gl.glUniform1f(self._loc(d, "uFinishIntensity"), cfg["finish_intensity"])
-        gl.glUniform1i(self._loc(d, "uFinishMix"), ("off", "bayer", "blue-noise").index(cfg["finish_mix"]))
-        gl.glUniform1f(self._loc(d, "uMixAmount"), cfg["mix_amount"])
-        gl.glUniform1i(self._loc(d, "uField"), 0)
-        gl.glUniform1i(self._loc(d, "uAtlas"), 1)
-        gl.glUniform2f(self._loc(d, "uRes"), float(self.w_px), float(self.h_px))
-        gl.glUniform2f(self._loc(d, "uCell"), float(self.cw), float(self.ch))
-        gl.glUniform2f(self._loc(d, "uGrid"), float(self.cols), float(self.rows))
-        gl.glUniform1i(self._loc(d, "uFinish"), FINISHES.index(cfg["finish"]))
-        gl.glUniform1i(self._loc(d, "uGradient"), int(cfg["gradient"] is not None))
+        self._uniform("glUniform1i", d, "uBlueNoise", 2)
+        self._uniform("glUniform1f", d, "uFinishIntensity", cfg["finish_intensity"])
+        self._uniform("glUniform1i", d, "uFinishMix", ("off", "bayer", "blue-noise").index(cfg["finish_mix"]))
+        self._uniform("glUniform1f", d, "uMixAmount", cfg["mix_amount"])
+        gravity_on = cfg["cursor"] == 6 and ptr is not None
+        if gravity_on:
+            target = (ptr[0] + ox, ptr[1] + oy)
+            old = getattr(self, "_gravity_position", None)
+            last = getattr(self, "_gravity_time", t)
+            tau = cfg["gravity_smoothness"]
+            alpha = 1.0 if old is None or tau <= 0 else 1.0 - math.exp(-max(0.0, t-last)/tau)
+            self._gravity_position = target if old is None else tuple(a+(b-a)*alpha for a,b in zip(old,target))
+            self._gravity_time = t
+            gx, gy = self._gravity_position
+            self._uniform("glUniform3f", d, "uGravityPtr", (gx-ox)*self.w_px/w_logical, (gy-oy)*self.h_px/h_logical, 1.0)
+            self._uniform("glUniform1f", d, "uGravityRadius", cfg["radius_px"]*self.h_px/h_logical)
+            for key, uniform in (("gravity_strength","uGravityStrength"),("gravity_horizon","uGravityHorizon"),("gravity_ring","uGravityRing")):
+                self._uniform("glUniform1f", d, uniform, cfg[key])
+        else:
+            self._gravity_position = None
+            self._uniform("glUniform3f", d, "uGravityPtr", 0.0, 0.0, 0.0)
+        self._uniform("glUniform1i", d, "uField", 0)
+        self._uniform("glUniform1i", d, "uAtlas", 1)
+        self._uniform("glUniform2f", d, "uRes", float(self.w_px), float(self.h_px))
+        self._uniform("glUniform2f", d, "uCell", float(self.cw), float(self.ch))
+        self._uniform("glUniform2f", d, "uGrid", float(self.cols), float(self.rows))
+        self._uniform("glUniform1i", d, "uFinish", FINISHES.index(cfg["finish"]))
+        self._uniform("glUniform1i", d, "uGradient", int(cfg["gradient"] is not None))
         if cfg["gradient"] is not None:
+            self._uniform("glUniform1i", d, "uStopCount", len(cfg["gradient"]))
             for i, color in enumerate(cfg["gradient"]):
-                gl.glUniform3f(self._loc(d, "uStop" + str(i)), *color)
-        gl.glUniform1i(self._loc(d, "uMark"), 1 if cfg["mark"] == "dot" else 0)
-        gl.glUniform1i(self._loc(d, "uTexture"), 1 if cfg["texture"] == "letters" else 0)
-        gl.glUniform1i(self._loc(d, "uN"), len(self.ramp))
-        gl.glUniform1i(self._loc(d, "uNL"), len(self.letters))
-        gl.glUniform3f(self._loc(d, "uInk"), *cfg["ink"])
-        gl.glUniform3f(self._loc(d, "uAccent"), *cfg["accent"])
-        gl.glUniform3f(self._loc(d, "uBg"), *cfg["bg"])
-        gl.glUniform1f(self._loc(d, "uOpacity"), cfg["opacity"])
-        gl.glUniform1f(self._loc(d, "uGlow"), cfg["glow"])
+                self._uniform("glUniform3f", d, "uStop" + str(i), *color)
+        self._uniform("glUniform1i", d, "uMark", 1 if cfg["mark"] == "dot" else 0)
+        self._uniform("glUniform1i", d, "uTexture", 1 if cfg["texture"] == "letters" else 0)
+        self._uniform("glUniform1i", d, "uN", len(self.ramp))
+        self._uniform("glUniform1i", d, "uNL", len(self.letters))
+        self._uniform("glUniform3f", d, "uInk", *cfg["ink"])
+        self._uniform("glUniform3f", d, "uAccent", *cfg["accent"])
+        self._uniform("glUniform3f", d, "uBg", *cfg["bg"])
+        self._uniform("glUniform1f", d, "uOpacity", cfg["opacity"])
+        self._uniform("glUniform1f", d, "uGlow", cfg["glow"])
         gl.glDrawArrays(GL_TRIANGLES, 0, 3)
         if cfg.get("debug"):
             err = gl.glGetError()
@@ -2353,6 +2459,8 @@ def release_renderer(r):
         setattr(r, attr, 0)
     r.atlas_tex = r.word_tex = r.field_tex = r.noise_tex = 0
     r._locs.clear()
+    r._uniform_values.clear()
+    r._trail_active = None
     r.ready = False
 
 
@@ -2488,6 +2596,36 @@ class TrailHistory:
         return [(x, y, now - t) for (x, y, t) in reversed(self.pts)][:24]
 
 
+class WakeHistory:
+    def __init__(self):
+        self.points = []
+        self.last = None
+        self.last_emit = -1e9
+
+    def update(self, pos, now, radius):
+        self.points = [p for p in self.points if now-p[2] < 3.0][-24:]
+        if pos is None:
+            self.last = None
+            return
+        if self.last is None:
+            self.last = (*pos, now)
+            return
+        x, y, t = self.last
+        distance = math.hypot(pos[0]-x, pos[1]-y)
+        if distance >= max(4.0, radius*0.28) and now-self.last_emit >= 0.085:
+            speed = distance / max(0.016, now-t)
+            strength = min(1.0, 0.25 + speed/1000.0)
+            self.points.append((*pos, now, strength))
+            self.points = self.points[-24:]
+            self.last_emit = now
+            self.last = (*pos, now)
+        elif distance < 1.0:
+            self.last = (*pos, now)
+
+    def snapshot(self, now, ox=0, oy=0):
+        return [(x-ox, y-oy, now-t, strength) for x,y,t,strength in reversed(self.points) if now-t < 3.0]
+
+
 def pick_cursor(args):
     if args.cursor == "off" or not args.trail:
         return 0
@@ -2571,6 +2709,10 @@ def make_gl_cfg(args):
         glow=0.8 * args.glow, opacity=max(0.0, min(1.0, args.opacity)),
         speed=args.speed, bpm=max(0.0, min(300.0, args.bpm)), quiet=max(0.0, min(1.0, args.quiet)),
         radius_px=args.trail_radius, fade=1.0 / max(0.05, args.trail_fade) * 0.55, word=args.word,
+        gravity_strength=args.gravity_strength,
+        gravity_horizon=args.gravity_horizon,
+        gravity_ring=args.gravity_ring,
+        gravity_smoothness=args.gravity_smoothness,
         debug=args.stats)
 
 
@@ -2631,6 +2773,7 @@ def run_gtk_gl(args):
     min_dt = 0.75 / max(1.0, args.fps)
     shared = {"t": 0.0, "pos": None}
     epoch = time.monotonic()
+    resonance = WakeHistory()
     geos = [display.get_monitor(i).get_geometry() for i in range(display.get_n_monitors())]
     left = min(g.x for g in geos); top = min(g.y for g in geos)
     total_w = max(g.x + g.width for g in geos) - left
@@ -2699,6 +2842,7 @@ def run_gtk_gl(args):
             self.renderer = None
             self.size = None
             self.local = None
+            self.resonance = WakeHistory()
             self.hist = TrailHistory(cfg["radius_px"] * 0.35, 1.6)
             self.last_tick = 0.0
             self.t0 = epoch
@@ -2754,6 +2898,11 @@ def run_gtk_gl(args):
                 self.hist.update(self.local, now)
                 if self.local is None:
                     self.hist.prune(now)
+            if cfg["cursor"] == 5:
+                if args.monitor_layout == "extended" and cfg["preset"] != "field":
+                    resonance.update(shared["pos"], now, cfg["radius_px"])
+                else:
+                    self.resonance.update(self.local, now, cfg["radius_px"])
             self.area.queue_render()
             return True
 
@@ -2765,7 +2914,6 @@ def run_gtk_gl(args):
             sf = area.get_scale_factor()
             if (w, h, sf) != self.size:
                 try:
-                    release_renderer(self.renderer)
                     m = make_cairo_metrics(args.font, args.font_size * sf)
                     ch = max(6, int(round(m.cell_h)))
                     cw = ch if is_wide(cfg["charset"]) else max(4, int(round(m.cell_w)))
@@ -2785,6 +2933,8 @@ def run_gtk_gl(args):
             trail = self.hist.snapshot(now) if cfg["cursor"] in (1, 2, 4) else []
             ptr = self.local if cfg["cursor"] else None
             extended = args.monitor_layout == "extended" and cfg["preset"] != "field"
+            if cfg["cursor"] == 5:
+                trail = resonance.snapshot(now, self.geo.x, self.geo.y) if extended else self.resonance.snapshot(now)
             self.renderer.view = (self.geo.x-left, self.geo.y-top, total_w, total_h) if extended else None
             if extended and cfg["cursor"] and shared["pos"] is not None:
                 ptr = (shared["pos"][0]-self.geo.x, shared["pos"][1]-self.geo.y)
@@ -2826,10 +2976,15 @@ def run_gtk_gl(args):
 
     def apply_live_gl(new):
         live["prev"] = (dict(cfg), dict(vars(args)))          # para voltar se algo falhar
+        old_cursor = cfg["cursor"]
         old_resources = (cfg["preset"], cfg["charset"], cfg["word"], args.font, args.font_size)
         apply_to_args(args, new)
         cfg.clear()
         cfg.update(make_gl_cfg(args))
+        if old_cursor != cfg["cursor"]:
+            resonance.__init__()
+            for w in walls:
+                w.resonance = WakeHistory()
         for w in walls:
             if old_resources != (cfg["preset"], cfg["charset"], cfg["word"], args.font, args.font_size):
                 w.size = None
@@ -2889,13 +3044,17 @@ def build_parser():
                    help="gl = OpenGL; cpu = Cairo; auto selects the backend by effect")
     p.add_argument("--palette", choices=sorted(PALETTES), default="violet",
                    help="built-in palettes (--color/--accent/--bg override them)")
-    p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "ripple", "off"], default="lantern",
-                   help="mouse response (GL): trail, fluid, lantern, ripple; auto uses the effect default")
+    p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "wake", "gravity", "resonance", "ripple", "off"], default="lantern",
+                   help="mouse response (GL): trail, fluid, lantern, wake, gravity (resonance and ripple are legacy aliases)")
+    p.add_argument("--gravity-strength", type=float, default=1.0, help="Gravity: strength (0 to 2)")
+    p.add_argument("--gravity-horizon", "--gravity-core-compression", dest="gravity_horizon", type=float, default=0.22, help="Gravity: core compression and extent (0.05 to 0.5)")
+    p.add_argument("--gravity-ring", type=float, default=0.65, help="Gravity: ring (0 to 1)")
+    p.add_argument("--gravity-smoothness", type=float, default=0.08, help="Gravity: smoothness (0 to 0.3)")
     p.add_argument("--finish", choices=FINISHES, default="legacy", help="GPU drawing style; legacy respects --mark")
     p.add_argument("--finish-intensity", type=float, default=1.0, help="GPU finish strength (0 to 1)")
     p.add_argument("--finish-mix", choices=["off", "bayer", "blue-noise"], default="off", help="Optional GPU dithering overlay")
     p.add_argument("--mix-amount", type=float, default=0.0, help="GPU overlay strength (0 to 1)")
-    p.add_argument("--gradient", choices=["off", *sorted(GRADIENT_PALETTES)], default="off", help="GPU five-stop color ramp; overrides ink and accent")
+    p.add_argument("--gradient", type=normalize_gradient, choices=["off", *sorted(GRADIENT_PALETTES)], default="off", help="GPU multicolor intensity ramp; overrides ink and accent")
     p.add_argument("--mark", choices=["glyph", "dot"], default="glyph",
                    help="GL: characters or halftone dots")
     p.add_argument("--texture", choices=["ramp", "letters"], default="ramp",
@@ -2997,7 +3156,7 @@ LIVE_IMMUTABLE = {"monitor_layout", "renderer", "no_layer", "monitor", "pointer"
 def print_catalog():
     print("GPU effects:  " + ", ".join(PRESETS))
     print("CPU effects:  contour, rain, wave, stars, image")
-    print("Cursor:        auto, trail, fluid, lantern, ripple, off")
+    print("Cursor:        auto, trail, fluid, lantern, wake, gravity, off")
     print("Finishes:      " + ", ".join(FINISHES))
     print("Gradients:     off, " + ", ".join(sorted(GRADIENT_PALETTES)))
     print("Dither overlay: off, bayer, blue-noise")
@@ -3012,6 +3171,14 @@ def validate_numeric_args(args):
     for key in ("finish_intensity", "mix_amount"):
         if not 0 <= getattr(args, key) <= 1:
             raise SystemExit(f"{key} must be between 0 and 1")
+    if not 0 <= args.gravity_strength <= 2:
+        raise SystemExit("--gravity-strength must be between 0 and 2")
+    if not 0.05 <= args.gravity_horizon <= 0.5:
+        raise SystemExit("--gravity-horizon must be between 0.05 and 0.5")
+    if not 0 <= args.gravity_ring <= 1:
+        raise SystemExit("--gravity-ring must be between 0 and 1")
+    if not 0 <= args.gravity_smoothness <= 0.3:
+        raise SystemExit("--gravity-smoothness must be between 0 and 0.3")
     positive = {
         "--font-size": args.font_size,
         "--fps": args.fps,
@@ -3035,9 +3202,11 @@ def validate_numeric_args(args):
 
 def finalize_args(args):
     """Valida e resolve cores/caracteres. Devolve True se o modo e GPU."""
-    if args.cursor not in ("off", "lantern", "ripple"):
+    if args.cursor in ("ripple", "resonance", "fluid"):
+        args.cursor = "wake"
+    if args.cursor not in ("off", "lantern", "wake", "gravity"):
         args.cursor = "lantern"
-    if args.cursor in ("lantern", "ripple"):
+    if args.cursor in ("lantern", "wake", "gravity"):
         args.trail = True
     validate_numeric_args(args)
     if args.effect == "image" and not args.image:
