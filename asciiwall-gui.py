@@ -13,6 +13,7 @@ import gi
 gi.require_version('Gtk','3.0')
 from gi.repository import Gtk, Gdk, GLib, Pango, GObject
 import asciiwall as engine
+import asciiwall_autostart as autostart
 
 SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 PARSER = engine.build_parser()
@@ -134,6 +135,10 @@ class Panel(Gtk.ApplicationWindow):
    scroll=Gtk.ScrolledWindow(); scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); scroll.set_min_content_height(180)
    grid=Gtk.Grid(column_spacing=14,row_spacing=7); grid.set_border_width(10); scroll.add(grid); book.append_page(scroll,Gtk.Label(label=group))
    offset=0
+   if group=='Settings':
+    self.autostart_toggle=Gtk.CheckButton(label='Start automatically on login')
+    self.autostart_toggle.set_tooltip_text('Launch the wallpaper after login. Changes take effect immediately.')
+    grid.attach(self.autostart_toggle,0,0,3,1); offset=1
    if group=='Colors':
     colorbook=Gtk.Notebook(); grid.attach(colorbook,0,0,3,1); self.colorbook=colorbook
     cards=Gtk.Grid(column_spacing=6,row_spacing=6); cards.set_column_homogeneous(True)
@@ -218,11 +223,26 @@ class Panel(Gtk.ApplicationWindow):
    if cb==self.apply: b.get_style_context().add_class('suggested-action')
   self.status=Gtk.Label(xalign=0); self.status.set_line_wrap(True); outer.pack_start(self.status,False,False,0)
   self.reload(); self.show_all()
+  self.autostart_toggle.connect('toggled',self.change_autostart)
   self.widgets['palette'].connect('changed',self.sync_palette)
   self.widgets['gradient'].connect('changed',self.sync_gradient)
   for key in ('finish','finish_mix','mark','texture','cursor','gradient','renderer','effect','storage_mode'):
    self.widgets[key].connect('changed',self.sync_controls)
   self.sync_palette(); self.sync_gradient(); self.sync_controls()
+ def startup_tokens(self):
+  return engine.pairs_to_tokens([(k.replace('_','-'),v) for k,v in self.values().items() if k in engine.LIVE_IMMUTABLE and v!=''])
+ def refresh_autostart(self):
+  self.syncing_autostart=True
+  try: self.autostart_toggle.set_active(autostart.enabled())
+  except (OSError,ValueError) as e: self.status.set_text('Autostart: '+str(e))
+  finally: self.syncing_autostart=False
+ def change_autostart(self,button):
+  if getattr(self,'syncing_autostart',False): return
+  try:
+   autostart.configure(button.get_active(),self.startup_tokens())
+   self.status.set_text('Autostart enabled.' if button.get_active() else 'Autostart disabled.')
+  except (OSError,ValueError) as e:
+   self.refresh_autostart(); self.status.set_text('Autostart: '+str(e))
  def pick_gradient(self,button,name):
   if getattr(self,'syncing_gradient',False): return
   self.widgets['gradient'].set_active_id(name); self.sync_gradient()
@@ -319,6 +339,7 @@ class Panel(Gtk.ApplicationWindow):
  def values(self):
   return {k: (w.entry.get_text() if k in ('font','charset') else w.get_active_id() if isinstance(w,ChoiceButton) else ('on' if w.get_active() else 'off') if isinstance(w,Gtk.CheckButton) else str(w.get_value()) if isinstance(w,Gtk.Scale) else w.get_text()) for k,w in self.widgets.items()}
  def reload(self,*_):
+  self.refresh_autostart()
   try: args=PARSER.parse_args(next(iter(running_engines().values()),[])+engine.pairs_to_tokens(engine.read_live_pairs()))
   except (ValueError,SystemExit,argparse.ArgumentError) as e: self.status.set_text('Invalid configuration: '+str(e)); return
   for k,w in self.widgets.items():
@@ -366,6 +387,10 @@ class Panel(Gtk.ApplicationWindow):
    engine.finalize_args(PARSER.parse_args(tokens+engine.pairs_to_tokens([(k.replace('_','-'),v) for k,v in vals.items() if k not in engine.LIVE_IMMUTABLE and v!=''])))
   except (ValueError,SystemExit,argparse.ArgumentError) as e: self.status.set_text('Invalid configuration: '+str(e)); return
   if not self.apply(): return
+  try:
+   if autostart.enabled() and autostart.MARKER in autostart.read_entry().splitlines():
+    autostart.configure(True,self.startup_tokens())
+  except (OSError,ValueError) as e: self.status.set_text('Autostart: '+str(e)); return
   if not self.stop(): return
   tokens=engine.pairs_to_tokens([(k.replace('_','-'),v) for k,v in vals.items() if v!=''])
   self.proc=subprocess.Popen([sys.executable,str(SCRIPT),*tokens],start_new_session=True); self.status.set_text('Wallpaper started.')

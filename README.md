@@ -291,3 +291,7 @@ In Appearance, select Constellation and choose a connection density source: Stat
 ```sh
 python3 asciiwall.py --set effect=constellation storage-mode=combined storage-interval=30
 ```
+
+### Automatic startup
+
+Enable **Settings > Start automatically on login** in the Control Center or accept the optional installer prompt. Uses per-user XDG Autostart; no root privileges required. See the manual for details.

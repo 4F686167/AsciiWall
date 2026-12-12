@@ -57,6 +57,11 @@ if ((${#missing[@]})); then
  else echo 'Optional fonts skipped.'; fi
 fi
 if (( ! dry && ! fonts_only )); then
+ answer=n
+ if [[ -t 0 ]]; then read -r -p 'Enable AsciiWall autostart on login? [y/N]: ' answer || answer=n; fi
+ if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
+  if ! python3 asciiwall_autostart.py enable; then echo 'Autostart setup failed; configure it in the Control Center.' >&2; fi
+ fi
  echo 'Dependencies installed. Run python3 asciiwall.py --doctor, then python3 asciiwall-gui.py.'
  echo 'GNOME Wayland does not support wlr-layer-shell; installing dependencies does not remove compositor limitations.'
 fi

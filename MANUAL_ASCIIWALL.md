@@ -64,7 +64,11 @@ Terminal=false
 Categories=Settings;Utility;
 ```
 
-Save as `~/.local/share/applications/asciiwall.desktop`. For autostart, create a separate entry at `~/.config/autostart/asciiwall.desktop` with `Name=AsciiWall Wallpaper` and `Exec=python3 /absolute/path/AsciiWall/asciiwall.py --effect ribbon --pointer auto`. Quote paths containing spaces appropriately. KDE System Settings > Autostart can also add the command. Remove the autostart entry to disable automatic launch. No sudo is needed.
+Save as `~/.local/share/applications/asciiwall.desktop`.
+
+Enable **Settings > Start automatically on login** in the Control Center, or accept the optional installer prompt. The entry is stored in `$XDG_CONFIG_HOME/autostart/asciiwall.desktop` (default `~/.config/autostart/asciiwall.desktop`). The wallpaper starts after a three-second delay; the Control Center does not open. The toggle takes effect immediately for future logins. Use Apply and save for live settings and Start / restart to update startup-only settings in a managed entry. Existing recognized manual entries are preserved until explicitly disabled or replaced. No sudo is needed. Moving the installation requires recreating the entry.
+
+CLI: `python3 asciiwall_autostart.py enable`, `disable` or `status`. Enable accepts optional engine arguments after `--`.
 
 ## Compatibility and troubleshooting
 

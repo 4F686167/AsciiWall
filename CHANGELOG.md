@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional per-user XDG autostart through the installer and Control Center.
+
 - Remove Swell, Estuary, Shockwave and Zine; migrate saved effect selections to supported alternatives.
 - Redesign Constellation with a local star network, smooth motion, twinkling and distance-faded connections.
 
