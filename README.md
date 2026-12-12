@@ -6,7 +6,7 @@ A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, 
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Experimental alpha — v0.2.2-alpha
+**Development status:** Experimental alpha — v0.2.3-alpha
 
 ## AI-generated development
 
@@ -28,6 +28,7 @@ The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciif
 - Static color palette swatches.
 - GPU and CPU effect identification.
 - Built-in performance monitoring.
+- Experimental KDE Wayland Gaming Mode with fullscreen-aware pause, FPS limiting and recovery.
 - Configurable frame rate, opacity, density and animation speed.
 
 ## Installation
@@ -182,6 +183,21 @@ These measurements represent a specific test configuration and may vary dependin
 
 Rendered FPS does not necessarily represent compositor presentation FPS. CPU-side drawing time does not measure actual GPU execution time.
 
+## Gaming Mode (experimental)
+
+Gaming Mode is available in the Performance tab on KDE Plasma Wayland with the GPU renderer and Qt D-Bus command-line tool (`qdbus6` or `qdbus`). It is disabled by default and does not affect CPU rendering.
+
+| Mode | Behavior |
+|---|---|
+| Off | Normal rendering |
+| Pause affected monitor | Suspend rendering on monitors intersecting a fullscreen window |
+| Pause all monitors | Suspend rendering on every monitor while fullscreen is detected |
+| Limit affected monitor to 5 FPS | Reduce rendering on affected monitors using a dedicated timer |
+
+Select a mode and a Resume delay (0, 1, 3 or 5 seconds; default 1), then click **Apply and save**. The delay applies when fullscreen ends, not when the connection fails. Status is displayed in Performance. The bridge checks script availability every five seconds, restores normal rendering on detected failure and attempts reconnection after approximately 30 seconds. A valid KWin report is required before fullscreen handling resumes. The watchdog cannot reliably detect a script that remains loaded but silently stops reporting events.
+
+CLI example: `python3 asciiwall.py --renderer gl --gaming-mode reduce --gaming-resume-delay 1`.
+
 ## Compatibility
 
 AsciiWall is designed for Linux desktop environments.
@@ -244,7 +260,7 @@ Reinstalling dependencies is not necessary unless the requirements have changed.
 ## Roadmap
 
 - Further memory optimization.
-- Automatic rendering suspension during fullscreen gaming.
+- Expand fullscreen detection compatibility beyond KDE Wayland.
 - Improved cursor interaction effects.
 - Additional GPU-accelerated effects.
 - Migration of CPU effects to OpenGL.

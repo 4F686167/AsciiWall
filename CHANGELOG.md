@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.3-alpha — Gaming & Performance Update
+
+- Add experimental KDE Wayland GPU Gaming Mode with per-monitor pause, all-monitor pause and 5 FPS limiting.
+- Add configurable resume delay, persistent settings and live status.
+- Add script availability monitoring, fail-safe rendering recovery and automatic reconnection.
+- Reduce redundant OpenGL uniform updates and Python-side rendering overhead; reuse glyph atlas data.
+- Use a dedicated timer for reduced-FPS Gaming Mode and suspend frame callbacks while paused.
+- Document platform requirements and watchdog limitations.
+- Functional testing on Fedora KDE Wayland with two monitors; performance gains are not guaranteed across configurations.
+
 ## v0.2.2-alpha — Branding & Update Manager
 
 - Add permanent AW icon and versioned launcher/title.

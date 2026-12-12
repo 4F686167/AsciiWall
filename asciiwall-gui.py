@@ -253,8 +253,21 @@ class Panel(Gtk.ApplicationWindow):
     grid.attach(actions,0,i+1,3,1)
   perf=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14); perf.set_border_width(20)
   perf.pack_start(Gtk.Label(label='Real-time wallpaper performance',xalign=0),False,False,0)
+  gaming=ChoiceButton()
+  for key,label in [('off','Off'),('monitor','Pause affected monitor'),('all','Pause all monitors'),('reduce','Limit affected monitor to 5 FPS')]: gaming.append(key,label)
+  self.widgets['gaming_mode']=gaming
+  perf.pack_start(Gtk.Label(label='Gaming Mode (experimental)',xalign=0),False,False,0)
+  perf.pack_start(gaming,False,False,0)
+  perf.pack_start(small_hint('KDE Wayland / GPU only. Fullscreen applications trigger the selected behavior. Apply and save to activate. CPU rendering is unaffected.'),False,False,0)
+  delay=ChoiceButton()
+  for key,label in [("0","Immediately"),("1","1 second"),("3","3 seconds"),("5","5 seconds")]: delay.append(key,label)
+  self.widgets["gaming_resume_delay"]=delay
+  perf.pack_start(Gtk.Label(label="Resume delay",xalign=0),False,False,0)
+  perf.pack_start(delay,False,False,0)
+  perf.pack_start(small_hint("Wait before restoring normal rendering after fullscreen ends."),False,False,0)
+  gaming.connect("changed",lambda *_: delay.set_sensitive(gaming.get_active_id()!="off"))
   self.perf_labels={}; self.cpu_previous=None
-  for key,title in [('state','Engine status'),('renderer','Renderer'),('screens','Monitors reporting data'),('fps','FPS per monitor'),('ms','Draw time per frame'),('cpu','Engine CPU (100% = one core)'),('ram','Resident memory (RAM)')]:
+  for key,title in [('state','Engine status'),('gaming','Gaming Mode status'),('renderer','Renderer'),('screens','Monitors reporting data'),('fps','FPS per monitor'),('ms','Draw time per frame'),('cpu','Engine CPU (100% = one core)'),('ram','Resident memory (RAM)')]:
    line=Gtk.Box(spacing=12); line.pack_start(Gtk.Label(label=title,xalign=0),True,True,0)
    value=Gtk.Label(label='—',xalign=1); line.pack_end(value,False,False,0); self.perf_labels[key]=value; perf.pack_start(line,False,False,0)
   hint=small_hint('Updated every second. FPS measures drawn frames, not frames presented by the compositor. GPU draw time measures CPU submission work, not actual GPU execution time. CPU and RAM exclude the GUI.'); perf.pack_start(hint,False,False,0)
@@ -457,10 +470,11 @@ class Panel(Gtk.ApplicationWindow):
    try:
     data=json.loads(Path(engine.live_conf_path()).with_name('performance.json').read_text())
     if data['pid']==pid and 0<=now-data['timestamp']<4:
+     values['gaming']=data.get('gaming_status','Restart engine to update')
      monitors=[m for m in data['monitors'] if 0<=now-m['timestamp']<4]
      if monitors:
       values['renderer']=monitors[0]['renderer']; values['screens']=str(len(monitors))
-      values['fps']=' / '.join(f"{m['fps']:.1f}" for m in monitors)
+      values['fps']='\n'.join(f"{m.get('name','Display')}: {m['fps']:.1f}" for m in monitors)
       values['ms']=' / '.join(f"{m['ms']:.2f} ms" for m in monitors)
    except (OSError,ValueError,KeyError,TypeError): pass
   else: self.cpu_previous=None

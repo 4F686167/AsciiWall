@@ -39,6 +39,21 @@ Choose Independent, Extended or Primary under Settings, then restart. Extended G
 
 Performance shows rendered FPS, CPU-side draw time, renderer, monitor samples, CPU and RAM. It refreshes every second. Rendered FPS is not compositor presentation FPS; draw time is not actual GPU execution time. Reduce FPS or increase font size if performance is poor. Example: `python3 asciiwall.py --renderer gl --effect ribbon --fps 30 --font-size 16`.
 
+## Gaming Mode (experimental)
+
+Gaming Mode is available in the Performance tab on KDE Plasma Wayland with the GPU renderer and Qt D-Bus command-line tool (`qdbus6` or `qdbus`). It is disabled by default and does not affect CPU rendering.
+
+| Mode | Behavior |
+|---|---|
+| Off | Normal rendering |
+| Pause affected monitor | Suspend rendering on monitors intersecting a fullscreen window |
+| Pause all monitors | Suspend rendering on every monitor while fullscreen is detected |
+| Limit affected monitor to 5 FPS | Reduce rendering on affected monitors using a dedicated timer |
+
+Select a mode and a Resume delay (0, 1, 3 or 5 seconds; default 1), then click **Apply and save**. The delay applies when fullscreen ends, not when the connection fails. Status is displayed in Performance. The bridge checks script availability every five seconds, restores normal rendering on detected failure and attempts reconnection after approximately 30 seconds. A valid KWin report is required before fullscreen handling resumes. The watchdog cannot reliably detect a script that remains loaded but silently stops reporting events.
+
+CLI example: `python3 asciiwall.py --renderer gl --gaming-mode reduce --gaming-resume-delay 1`.
+
 ## Live settings
 
 ```bash

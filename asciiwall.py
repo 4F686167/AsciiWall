@@ -24,6 +24,7 @@ Exemplos:
 import argparse
 import base64
 import fcntl
+from functools import lru_cache
 import json
 import math
 import os
@@ -742,6 +743,7 @@ def run_gtk(args):
         def __init__(self, monitor, geo):
             super().__init__(type=Gtk.WindowType.TOPLEVEL)
             self.geo = geo
+            self.monitor_name = (monitor.get_model() or "Display") + f" ({geo.x}, {geo.y})"
             self.set_title("asciiwall")
             self.set_decorated(False)
             self.set_app_paintable(True)
@@ -833,7 +835,7 @@ def run_gtk(args):
                 return True
             dt = min(0.25, now - self.last_tick) if self.last_tick else 1.0 / 60
             self.last_tick = now
-            if pointer is not None and pointer.global_pos:
+            if cfg["cursor"] and pointer is not None and pointer.global_pos:
                 self.set_global_pointer(poll_pointer(now))
             region = None
             if self.trail is not None:
@@ -1209,6 +1211,7 @@ class GL:
         fn = self._fn.get(name)
         if fn is None:
             fn = self._fn[name] = self._load(name)
+        setattr(self, name, fn)
         return fn
 
     # ---- helpers ----
@@ -2242,6 +2245,8 @@ class GLRenderer:
         self._locs = {}
         self._uniform_values = {}
         self._trail_active = None
+        self._field_static = self._display_static = None
+        self._framebuffer_binding = c_int()
         self.field_prog = self.disp_prog = 0
         self.atlas_tex = self.word_tex = self.field_tex = self.noise_tex = 0
         self.fbo = self.vao = 0
@@ -2281,7 +2286,7 @@ class GLRenderer:
         return t.value
 
     # ---- setup ----
-    def setup(self, w_px, h_px, cw, ch, glyph_fn, word_fn=None):
+    def setup(self, w_px, h_px, cw, ch, glyph_fn, word_fn=None, atlas_data=None):
         """w_px/h_px: framebuffer; cw/ch: celula em px (int); glyph_fn: char -> bytes cw*ch;
         word_fn(cols, rows) -> bytes (R8, topo primeiro) para o preset 'field'."""
         gl, cfg = self.gl, self.cfg
@@ -2298,7 +2303,7 @@ class GLRenderer:
 
         self.ramp = cfg["charset"]
         self.letters = LETTERS
-        atlas, aw, ah = build_atlas(self.ramp, self.letters, cw, ch, glyph_fn)
+        atlas, aw, ah = atlas_data if atlas_data is not None else build_atlas(self.ramp, self.letters, cw, ch, glyph_fn)
         self.atlas_tex = self._tex(aw, ah, GL_R8, GL_RED, atlas, False)
 
         word = word_fn(self.cols, self.rows) if (word_fn and cfg["preset"] == "field") else b"\0"
@@ -2330,7 +2335,7 @@ class GLRenderer:
         gl, cfg = self.gl, self.cfg
         if not self.ready:
             return
-        prev = c_int()
+        prev = self._framebuffer_binding
         gl.glGetIntegerv(GL_FRAMEBUFFER_BINDING, byref(prev))
         for cap in (GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE):
             gl.glDisable(cap)
@@ -2354,25 +2359,28 @@ class GLRenderer:
         gl.glViewport(0, 0, self.cols, self.rows)
         p = self.field_prog
         gl.glUseProgram(p)
-        self._uniform("glUniform2f", p, "uGrid", self.cols * total_w / w_logical, self.rows * total_h / h_logical)
-        self._uniform("glUniform4f", p, "uView", ox / total_w, oy / total_h, w_logical / total_w, h_logical / total_h)
-        self._uniform("glUniform1f", p, "uAspect", aspect)
+        field_key = (ox, oy, total_w, total_h, w_logical, h_logical, cfg["quiet"], cfg["bpm"], cfg["cursor"], cfg["radius_px"], cfg["fade"])
+        if field_key != self._field_static:
+            self._uniform("glUniform2f", p, "uGrid", self.cols * total_w / w_logical, self.rows * total_h / h_logical)
+            self._uniform("glUniform4f", p, "uView", ox / total_w, oy / total_h, w_logical / total_w, h_logical / total_h)
+            self._uniform("glUniform1f", p, "uAspect", aspect)
+            self._uniform("glUniform1f", p, "uQuiet", cfg["quiet"])
+            self._uniform("glUniform1f", p, "uBpm", cfg["bpm"])
+            self._uniform("glUniform1i", p, "uCursor", cfg["cursor"])
+            self._uniform("glUniform1f", p, "uRadius", cfg["radius_px"] / float(total_h))
+            self._uniform("glUniform1f", p, "uFade", cfg["fade"])
+            self._uniform("glUniform1i", p, "uWord", 2)
+            self._field_static = field_key
         self._uniform("glUniform1f", p, "uTime", t * cfg["speed"])
-        self._uniform("glUniform1f", p, "uQuiet", cfg["quiet"])
-        self._uniform("glUniform1f", p, "uBpm", cfg["bpm"])
         self._uniform("glUniform1f", p, "uStorage", cfg.get("storage_level", -1.0))
-        self._uniform("glUniform1i", p, "uCursor", cfg["cursor"])
         if trail or self._trail_active is not False:
             loc = self._loc(p, "uTrail")
             if loc >= 0:
                 gl.glUniform4fv(loc, 24, arr)
             self._trail_active = bool(trail)
         self._uniform("glUniform3f", p, "uPtr", px, py, pon)
-        self._uniform("glUniform1f", p, "uRadius", cfg["radius_px"] / float(total_h))
-        self._uniform("glUniform1f", p, "uFade", cfg["fade"])
         gl.glActiveTexture(GL_TEXTURE2)
         gl.glBindTexture(GL_TEXTURE_2D, self.word_tex)
-        self._uniform("glUniform1i", p, "uWord", 2)
         gl.glDrawArrays(GL_TRIANGLES, 0, 3)
 
         # passe 2: caracteres
@@ -2386,10 +2394,6 @@ class GLRenderer:
         gl.glBindTexture(GL_TEXTURE_2D, self.atlas_tex)
         gl.glActiveTexture(GL_TEXTURE2)
         gl.glBindTexture(GL_TEXTURE_2D, self.noise_tex)
-        self._uniform("glUniform1i", d, "uBlueNoise", 2)
-        self._uniform("glUniform1f", d, "uFinishIntensity", cfg["finish_intensity"])
-        self._uniform("glUniform1i", d, "uFinishMix", ("off", "bayer", "blue-noise").index(cfg["finish_mix"]))
-        self._uniform("glUniform1f", d, "uMixAmount", cfg["mix_amount"])
         gravity_on = cfg["cursor"] == 6 and ptr is not None
         if gravity_on:
             target = (ptr[0] + ox, ptr[1] + oy)
@@ -2407,26 +2411,33 @@ class GLRenderer:
         else:
             self._gravity_position = None
             self._uniform("glUniform3f", d, "uGravityPtr", 0.0, 0.0, 0.0)
-        self._uniform("glUniform1i", d, "uField", 0)
-        self._uniform("glUniform1i", d, "uAtlas", 1)
-        self._uniform("glUniform2f", d, "uRes", float(self.w_px), float(self.h_px))
-        self._uniform("glUniform2f", d, "uCell", float(self.cw), float(self.ch))
-        self._uniform("glUniform2f", d, "uGrid", float(self.cols), float(self.rows))
-        self._uniform("glUniform1i", d, "uFinish", FINISHES.index(cfg["finish"]))
-        self._uniform("glUniform1i", d, "uGradient", int(cfg["gradient"] is not None))
-        if cfg["gradient"] is not None:
-            self._uniform("glUniform1i", d, "uStopCount", len(cfg["gradient"]))
-            for i, color in enumerate(cfg["gradient"]):
-                self._uniform("glUniform3f", d, "uStop" + str(i), *color)
-        self._uniform("glUniform1i", d, "uMark", 1 if cfg["mark"] == "dot" else 0)
-        self._uniform("glUniform1i", d, "uTexture", 1 if cfg["texture"] == "letters" else 0)
-        self._uniform("glUniform1i", d, "uN", len(self.ramp))
-        self._uniform("glUniform1i", d, "uNL", len(self.letters))
-        self._uniform("glUniform3f", d, "uInk", *cfg["ink"])
-        self._uniform("glUniform3f", d, "uAccent", *cfg["accent"])
-        self._uniform("glUniform3f", d, "uBg", *cfg["bg"])
-        self._uniform("glUniform1f", d, "uOpacity", cfg["opacity"])
-        self._uniform("glUniform1f", d, "uGlow", cfg["glow"])
+        display_key = (cfg["finish_intensity"], cfg["finish_mix"], cfg["mix_amount"], cfg["finish"], cfg["gradient"], cfg["mark"], cfg["texture"], cfg["ink"], cfg["accent"], cfg["bg"], cfg["opacity"], cfg["glow"])
+        if display_key != self._display_static:
+            self._uniform("glUniform1i", d, "uBlueNoise", 2)
+            self._uniform("glUniform1f", d, "uFinishIntensity", cfg["finish_intensity"])
+            self._uniform("glUniform1i", d, "uFinishMix", ("off", "bayer", "blue-noise").index(cfg["finish_mix"]))
+            self._uniform("glUniform1f", d, "uMixAmount", cfg["mix_amount"])
+            self._uniform("glUniform1i", d, "uField", 0)
+            self._uniform("glUniform1i", d, "uAtlas", 1)
+            self._uniform("glUniform2f", d, "uRes", float(self.w_px), float(self.h_px))
+            self._uniform("glUniform2f", d, "uCell", float(self.cw), float(self.ch))
+            self._uniform("glUniform2f", d, "uGrid", float(self.cols), float(self.rows))
+            self._uniform("glUniform1i", d, "uFinish", FINISHES.index(cfg["finish"]))
+            self._uniform("glUniform1i", d, "uGradient", int(cfg["gradient"] is not None))
+            if cfg["gradient"] is not None:
+                self._uniform("glUniform1i", d, "uStopCount", len(cfg["gradient"]))
+                for i, color in enumerate(cfg["gradient"]):
+                    self._uniform("glUniform3f", d, "uStop" + str(i), *color)
+            self._uniform("glUniform1i", d, "uMark", 1 if cfg["mark"] == "dot" else 0)
+            self._uniform("glUniform1i", d, "uTexture", 1 if cfg["texture"] == "letters" else 0)
+            self._uniform("glUniform1i", d, "uN", len(self.ramp))
+            self._uniform("glUniform1i", d, "uNL", len(self.letters))
+            self._uniform("glUniform3f", d, "uInk", *cfg["ink"])
+            self._uniform("glUniform3f", d, "uAccent", *cfg["accent"])
+            self._uniform("glUniform3f", d, "uBg", *cfg["bg"])
+            self._uniform("glUniform1f", d, "uOpacity", cfg["opacity"])
+            self._uniform("glUniform1f", d, "uGlow", cfg["glow"])
+            self._display_static = display_key
         gl.glDrawArrays(GL_TRIANGLES, 0, 3)
         if cfg.get("debug"):
             err = gl.glGetError()
@@ -2461,7 +2472,13 @@ def release_renderer(r):
     r._locs.clear()
     r._uniform_values.clear()
     r._trail_active = None
+    r._field_static = r._display_static = None
     r.ready = False
+
+
+@lru_cache(maxsize=4)
+def cached_atlas(font, size_px, cw, ch, ramp, letters):
+    return build_atlas(ramp, letters, cw, ch, make_atlas_glyph_fn(font, size_px, cw, ch))
 
 
 def make_atlas_glyph_fn(font, size_px, cw, ch):
@@ -2747,6 +2764,10 @@ def run_gtk_gl(args):
         key = (args.storage_mode, args.storage_path, args.storage_interval) if cfg["preset"] == "constellation" else ("static", "", 30)
         if key != storage["key"]:
             storage.update(key=key, target=-1.0, level=-1.0, next=0.0)
+        if key[0] == "static":
+            cfg["storage_level"] = -1.0
+            storage["last"] = now
+            return True
         worker = storage["worker"]
         if key[0] != "static" and now >= storage["next"] and (worker is None or not worker.is_alive()):
             storage["next"] = now + key[2]
@@ -2793,6 +2814,7 @@ def run_gtk_gl(args):
         def __init__(self, monitor, geo):
             super().__init__(type=Gtk.WindowType.TOPLEVEL)
             self.geo = geo
+            self.monitor_name = (monitor.get_model() or "Display") + f" ({geo.x}, {geo.y})"
             self.set_title("asciiwall")
             self.set_decorated(False)
             self.set_app_paintable(True)
@@ -2834,6 +2856,8 @@ def run_gtk_gl(args):
             self.area.connect("render", self.on_render)
             self.connect("realize", self.on_realize)
             self.connect("map", self.on_map)
+            self.connect("unmap", self.stop_frame_source)
+            self.connect("destroy", self.stop_frame_source)
             if use_events:
                 self.area.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
                 self.area.connect("motion-notify-event", self.on_motion)
@@ -2844,6 +2868,10 @@ def run_gtk_gl(args):
             self.local = None
             self.resonance = WakeHistory()
             self.hist = TrailHistory(cfg["radius_px"] * 0.35, 1.6)
+            self.tick_id = None
+            self.gaming_timer_id = None
+            self.gaming_paused = False
+            self.gaming_limited = False
             self.last_tick = 0.0
             self.t0 = epoch
             self.st = {"n": 0, "cpu": 0.0, "t": self.t0}
@@ -2853,7 +2881,41 @@ def run_gtk_gl(args):
                 self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
 
         def on_map(self, _w):
-            self.area.add_tick_callback(self.on_tick, None)
+            self.sync_frame_source()
+
+        def stop_frame_source(self, *_args):
+            if self.tick_id is not None:
+                self.area.remove_tick_callback(self.tick_id)
+                self.tick_id = None
+            if self.gaming_timer_id is not None:
+                GLib.source_remove(self.gaming_timer_id)
+                self.gaming_timer_id = None
+
+        def sync_frame_source(self):
+            self.stop_frame_source()
+            if self.gaming_paused or not self.get_mapped():
+                return
+            if self.gaming_limited:
+                self.gaming_timer_id = GLib.timeout_add(
+                    max(200, math.ceil(min_dt * 1000)), self.on_limited_tick)
+            else:
+                self.tick_id = self.area.add_tick_callback(self.on_tick, None)
+
+        def on_limited_tick(self):
+            if self.gaming_paused or not self.gaming_limited or not self.get_mapped():
+                self.gaming_timer_id = None
+                return False
+            return self.on_tick(self.area, None, None)
+
+        def set_gaming(self, paused, limited):
+            changed = self.gaming_paused != paused or self.gaming_limited != limited
+            self.gaming_paused, self.gaming_limited = paused, limited
+            if changed:
+                self.sync_frame_source()
+                self.st.update(n=0, cpu=0.0, t=time.monotonic())
+                if not paused:
+                    self.last_tick = 0.0
+                    self.on_tick(self.area, None, None)
 
         def on_motion(self, _w, ev):
             self.local = (ev.x, ev.y)
@@ -2889,10 +2951,12 @@ def run_gtk_gl(args):
 
         def on_tick(self, widget, _clock, _data):
             now = time.monotonic()
-            if now - self.last_tick < min_dt:
+            if self.gaming_paused:
+                return True
+            if not self.gaming_limited and now - self.last_tick < min_dt:
                 return True
             self.last_tick = now
-            if pointer is not None and pointer.global_pos:
+            if cfg["cursor"] and pointer is not None and pointer.global_pos:
                 self.set_global_pointer(poll_pointer(now))
             if cfg["cursor"] in (1, 2, 4):
                 self.hist.update(self.local, now)
@@ -2908,7 +2972,7 @@ def run_gtk_gl(args):
 
         def on_render(self, area, _gl_ctx):
             t_cpu = time.perf_counter()
-            if self.renderer is None:
+            if self.renderer is None or (self.gaming_paused and self.size is not None):
                 return True
             w, h = area.get_allocated_width(), area.get_allocated_height()
             sf = area.get_scale_factor()
@@ -2917,9 +2981,9 @@ def run_gtk_gl(args):
                     m = make_cairo_metrics(args.font, args.font_size * sf)
                     ch = max(6, int(round(m.cell_h)))
                     cw = ch if is_wide(cfg["charset"]) else max(4, int(round(m.cell_w)))
-                    glyph_fn = make_atlas_glyph_fn(args.font, args.font_size * sf, cw, ch)
+                    atlas_data = cached_atlas(args.font, args.font_size * sf, cw, ch, cfg["charset"], LETTERS)
                     word_fn = make_word_fn(args.font, cfg["word"], cw, ch) if cfg["preset"] == "field" else None
-                    self.renderer.setup(w * sf, h * sf, cw, ch, glyph_fn, word_fn)
+                    self.renderer.setup(w * sf, h * sf, cw, ch, None, word_fn, atlas_data=atlas_data)
                     self.size = (w, h, sf)
                 except Exception as e:  # noqa: BLE001
                     self.size = None
@@ -2974,11 +3038,15 @@ def run_gtk_gl(args):
     if not walls:
         raise SystemExit("no monitor found (check --monitor)")
 
+    from asciiwall_gaming import Gaming
+    gaming = Gaming(args, walls, GLib)
+
     def apply_live_gl(new):
         live["prev"] = (dict(cfg), dict(vars(args)))          # para voltar se algo falhar
         old_cursor = cfg["cursor"]
         old_resources = (cfg["preset"], cfg["charset"], cfg["word"], args.font, args.font_size)
         apply_to_args(args, new)
+        gaming.sync()
         cfg.clear()
         cfg.update(make_gl_cfg(args))
         if old_cursor != cfg["cursor"]:
@@ -3002,6 +3070,7 @@ def run_gtk_gl(args):
         cfg.update(prev[0])
         vars(args).clear()
         vars(args).update(prev[1])
+        gaming.sync()
         for w in walls:
             w.size = None
         return True
@@ -3025,8 +3094,16 @@ def run_gtk_gl(args):
     if isinstance(pointer, EventsPointer) and cfg["cursor"]:
         print("aviso: neste compositor o cursor so reage com o mouse sobre o wallpaper "
               "(area de trabalho visivel).", file=sys.stderr)
-    GLib.timeout_add(1000, perf_publish)
-    Gtk.main()
+    def gaming_perf_publish():
+        for wall in walls:
+            if wall.gaming_paused:
+                perf_sample(wall, "GPU / OpenGL ES" if args.gl_es else "GPU / OpenGL", 0.0, 0.0, wall.geo.width, wall.geo.height)
+        return perf_publish(gaming.status())
+    GLib.timeout_add(1000, gaming_perf_publish)
+    try:
+        Gtk.main()
+    finally:
+        gaming.close()
     if failed["msg"]:
         raise SystemExit(f"asciiwall: {failed['msg']}\nTente: --gl-es   ou   --renderer cpu")
 
@@ -3040,6 +3117,8 @@ def build_parser():
     p.add_argument("--effect", choices=["contour", "rain", "wave", "stars", "image"] +
                    [x for x in PRESETS if x != "contour"], default="contour",
                    help="effect. GPU: " + ", ".join(PRESETS) + " | CPU: rain, wave, stars, image")
+    p.add_argument("--gaming-resume-delay", type=int, choices=(0,1,3,5), default=1, help="Seconds before resuming rendering")
+    p.add_argument("--gaming-mode", choices=["off", "monitor", "all", "reduce"], default="off", help="Experimental KWin GPU fullscreen behavior")
     p.add_argument("--renderer", choices=["auto", "gl", "cpu"], default="auto",
                    help="gl = OpenGL; cpu = Cairo; auto selects the backend by effect")
     p.add_argument("--palette", choices=sorted(PALETTES), default="violet",
@@ -3453,15 +3532,15 @@ _perf_samples = {}
 
 def perf_sample(wall, renderer, fps, ms, w, h):
     _perf_samples[id(wall)] = dict(renderer=renderer, fps=fps, ms=ms,
-                                  width=w, height=h, timestamp=time.monotonic())
+                                  width=w, height=h, name=getattr(wall, "monitor_name", "Display"), timestamp=time.monotonic())
 
-def perf_publish():
+def perf_publish(gaming_status="Unsupported (CPU)"):
     path = os.path.join(os.path.dirname(live_conf_path()), "performance.json")
     try:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(dict(pid=os.getpid(), timestamp=time.monotonic(),
-                           monitors=list(_perf_samples.values())), f)
+                           monitors=list(_perf_samples.values()), gaming_status=gaming_status), f)
         os.replace(tmp, path)
     except OSError:
         pass
