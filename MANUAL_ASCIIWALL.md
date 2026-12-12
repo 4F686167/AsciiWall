@@ -129,3 +129,7 @@ Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic,
 ## Gravity controls
 
 Radius sets the spatial influence; Gravity Strength controls bending; Core Compression controls the compressed center; Ring Intensity controls ring brightness; Smoothness controls cursor response smoothing. The legacy `--gravity-horizon` option remains supported (`--gravity-core-compression` is an alias). Legacy cursor names `ripple`, `resonance` and `fluid` resolve to Wake.
+
+## Software Updates
+
+Settings contains automatic checks, pre-release filtering and manual checks. Review release notes before installing. Updates require Git, a clean main checkout and a compatible fast-forward release from the official repository. Archive installations require manual updates. A backup branch preserves the previous commit. Restart the Control Center and wallpaper manually after success. To preview the dialog without installing or changing update preferences, launch with `ASCIIWALL_TEST_UPDATE=1 python3 asciiwall-gui.py` and use the preview button.

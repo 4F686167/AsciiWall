@@ -18,7 +18,7 @@ elif command -v xbps-install >/dev/null; then
 else
   echo 'Unsupported package manager. See MANUAL_ASCIIWALL.md for dependencies.' >&2; exit 1
 fi
-cmd+=(fontconfig)
+cmd+=(fontconfig git)
 if (( ! fonts_only )); then printf 'Dependency command: '; printf '%q ' "${cmd[@]}"; printf '\n'; fi
 if (( ! dry )); then
  if (( EUID == 0 )); then echo 'Run this installer as your normal user, not root.' >&2; exit 1; fi
@@ -62,6 +62,7 @@ if (( ! dry && ! fonts_only )); then
  if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
   if ! python3 asciiwall_autostart.py enable; then echo 'Autostart setup failed; configure it in the Control Center.' >&2; fi
  fi
+ python3 asciiwall_updates.py --register
  echo 'Dependencies installed. Run python3 asciiwall.py --doctor, then python3 asciiwall-gui.py.'
  echo 'GNOME Wayland does not support wlr-layer-shell; installing dependencies does not remove compositor limitations.'
 fi

@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.2.1-alpha — release candidate
+## v0.2.2-alpha — Branding & Update Manager
+
+- Add permanent AW icon and versioned launcher/title.
+- Register content-addressed icons and refresh desktop caches.
+- Add optional release checks, pre-release filtering, release notes and explicit update confirmation.
+- Display last successful check and provide a non-installing dialog preview.
+- Protect development checkouts and preserve local configuration.
+
+## v0.2.1-alpha — Interaction & Customization Update
 
 - Remove Swell, Estuary, Shockwave and Zine, with saved-effect migration.
 - Redesign Constellation and add optional storage-reactive connection density.

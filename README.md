@@ -1,10 +1,12 @@
 # AsciiWall
 
+<img src="assets/asciiwall.png" width="128" alt="AsciiWall icon">
+
 A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, GTK3, Cairo and OpenGL.
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Experimental alpha — v0.2.1-alpha candidate
+**Development status:** Experimental alpha — v0.2.2-alpha
 
 ## AI-generated development
 
@@ -217,7 +219,8 @@ pkill -f '[a]sciiwall.py'
 Update the project:
 
 ```bash
-git pull
+git pull --ff-only
+python3 asciiwall_updates.py --register
 ```
 
 Launch the Control Center again:
@@ -309,3 +312,7 @@ Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic,
 ## Gravity controls
 
 Radius sets the spatial influence; Gravity Strength controls bending; Core Compression controls the compressed center; Ring Intensity controls ring brightness; Smoothness controls cursor response smoothing. The legacy `--gravity-horizon` option remains supported (`--gravity-core-compression` is an alias). Legacy cursor names `ripple`, `resonance` and `fluid` resolve to Wake.
+
+## Software updates
+
+The Control Center checks GitHub releases on startup (optional). Review release notes before approving an update. Installation requires Git, a clean checkout on `main` from the official repository, and a fast-forward release containing a matching `VERSION`. A backup branch is created before installation; local settings and presets are stored separately. Archive installations can check for releases but must be updated manually. Restart the Control Center and wallpaper after installation. Development branches are protected.

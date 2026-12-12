@@ -15,6 +15,9 @@ gi.require_version('Gtk','3.0')
 from gi.repository import Gtk, Gdk, GLib, Pango, GObject
 import asciiwall as engine
 import asciiwall_autostart as autostart
+import asciiwall_updates as updates
+import threading
+import webbrowser
 
 SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 PARSER = engine.build_parser()
@@ -138,7 +141,9 @@ class ChoiceButton(Gtk.Box):
 
 class Panel(Gtk.ApplicationWindow):
  def __init__(self,app):
-  super().__init__(application=app,title='AsciiWall Control Center')
+  super().__init__(application=app,title='AsciiWall Control Center '+updates.VERSION)
+  self.set_icon_from_file(str(updates.ROOT/'assets'/'asciiwall.png'))
+  self.update_prefs=updates.preferences(); self.update_busy=False
   self.set_default_size(720,620)
   self.proc=None; self.widgets={}; self.baseline={}; self.swatches={}; self.gradient_swatches={}; self.labels={}; self.hints={}; self.color_buttons={}; self.fields={}; self.color_pages={}
   outer=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10); outer.set_border_width(14); self.add(outer)
@@ -154,6 +159,18 @@ class Panel(Gtk.ApplicationWindow):
     auto_box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); auto_box.pack_start(self.autostart_toggle,False,False,0)
     auto_box.pack_start(small_hint('Launch the wallpaper after login. Changes take effect immediately.'),False,False,0)
     grid.attach(auto_box,0,0,3,1); offset=1
+    ub=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=5)
+    ub.pack_start(Gtk.Separator(),False,False,4)
+    ub.pack_start(Gtk.Label(label='Software Updates — '+updates.VERSION,xalign=0),False,False,0)
+    for k,label in [('auto','Check for updates automatically'),('pre','Include pre-releases')]:
+     toggle=Gtk.CheckButton(label=label); toggle.set_active(self.update_prefs[k]); toggle.connect('toggled',self.update_toggle,k); ub.pack_start(toggle,False,False,0)
+     ub.pack_start(small_hint({'auto':'Check GitHub once when opening the Control Center.','pre':'Include alpha, beta and release candidate versions.'}[k]),False,False,0)
+    self.update_button=Gtk.Button(label='Check for updates'); self.update_button.connect('clicked',lambda *_:self.check_updates(True)); ub.pack_start(self.update_button,False,False,0)
+    self.update_hint=small_hint('Last successful check: '+(self.update_prefs.get('last') or 'Never')); ub.pack_start(self.update_hint,False,False,0)
+    if os.environ.get('ASCIIWALL_TEST_UPDATE')=='1':
+     demo=Gtk.Button(label='Preview update dialog (test only)'); demo.connect('clicked',lambda *_:self.update_result({'tag_name':'v99.0.0-alpha','body':'Simulation only. No files will be changed.'},None,True,True)); ub.pack_start(demo,False,False,0)
+    ub.pack_start(Gtk.Separator(),False,False,4)
+    grid.attach(ub,0,1,3,1); offset=2
    if group=='Colors':
     colorbook=Gtk.Notebook(); grid.attach(colorbook,0,0,3,1); self.colorbook=colorbook
     cards=Gtk.Grid(column_spacing=6,row_spacing=6); cards.set_column_homogeneous(True)
@@ -249,6 +266,7 @@ class Panel(Gtk.ApplicationWindow):
    if cb==self.apply: b.get_style_context().add_class('suggested-action')
   self.status=Gtk.Label(xalign=0); self.status.set_line_wrap(True); outer.pack_start(self.status,False,False,0)
   self.reload(); self.show_all()
+  if self.update_prefs['auto']: GLib.idle_add(self.check_updates,False)
   self.autostart_toggle.connect('toggled',self.change_autostart)
   self.widgets['palette'].connect('changed',self.sync_palette)
   self.widgets['gradient'].connect('changed',self.sync_gradient)
@@ -533,11 +551,65 @@ class Panel(Gtk.ApplicationWindow):
   tokens=engine.pairs_to_tokens([(k.replace('_','-'),v) for k,v in vals.items() if v!=''])
   self.proc=subprocess.Popen([sys.executable,str(SCRIPT),*tokens],start_new_session=True); self.status.set_text('Wallpaper started.')
   GLib.timeout_add(1200,self.check_process,self.proc)
+ def update_toggle(self,widget,k):
+  self.update_prefs[k]=widget.get_active()
+  try: updates.save(self.update_prefs)
+  except OSError as e: self.status.set_text(str(e))
+ def check_updates(self,manual=False):
+  if self.update_busy: return False
+  self.update_busy=True
+  self.update_button.set_sensitive(False); self.update_hint.set_text('Checking for updates…')
+  if manual: self.status.set_text('Checking for updates…')
+  def work():
+   try: GLib.idle_add(self.update_result,updates.check(self.update_prefs['pre']),None,manual)
+   except Exception as e: GLib.idle_add(self.update_result,None,str(e),manual)
+  threading.Thread(target=work,daemon=True).start(); return False
+ def update_result(self,release,error,manual,demo=False):
+  self.update_busy=False; self.update_button.set_sensitive(True)
+  if not demo:
+   if not error:
+    self.update_prefs['last']=updates.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')
+    try: updates.save(self.update_prefs)
+    except OSError as e: self.status.set_text(str(e))
+   self.update_hint.set_text(('Check failed: '+error) if error else ('Last successful check: '+self.update_prefs['last']))
+  if error or not release:
+   if manual: self.status.set_text('Update check failed: '+error if error else 'You are up to date.')
+   return False
+  tag=release['tag_name']
+  if not manual and tag==self.update_prefs['skip']: return False
+  d=Gtk.Dialog(title='Update available',transient_for=self,modal=True)
+  d.add_button('Skip version',1); d.add_button('Later',Gtk.ResponseType.CANCEL); d.add_button('Update now',Gtk.ResponseType.OK)
+  box=d.get_content_area(); box.set_spacing(8); box.set_border_width(12)
+  box.pack_start(Gtk.Label(label='Installed: '+updates.VERSION+'   Available: '+tag,xalign=0),False,False,0)
+  link=Gtk.Button(label='View full release notes on GitHub'); link.connect('clicked',lambda *_: webbrowser.open(updates.REPO+('/releases' if demo else '/releases/tag/'+tag))); box.pack_start(link,False,False,0)
+  scroll=Gtk.ScrolledWindow(); scroll.set_size_request(500,230); view=Gtk.TextView(); view.set_editable(False); view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR); view.get_buffer().set_text(release.get('body') or 'See release notes on GitHub.'); scroll.add(view); box.pack_start(scroll,True,True,0)
+  box.pack_start(Gtk.Label(label='Updates require a clean main checkout. Settings are preserved.',xalign=0),False,False,0)
+  d.show_all(); response=d.run(); d.destroy()
+  if demo:
+   self.status.set_text('Update preview completed. No files or preferences changed.'); return False
+  if response==1:
+   self.update_prefs['skip']=tag
+   try: updates.save(self.update_prefs)
+   except OSError as e: self.status.set_text(str(e))
+  elif response==Gtk.ResponseType.OK:
+   self.update_busy=True; self.update_button.set_sensitive(False); self.status.set_text('Installing update…')
+   self.get_application().hold()
+   def work():
+    try: updates.install(tag); GLib.idle_add(self.update_finished,None)
+    except Exception as e: GLib.idle_add(self.update_finished,str(e))
+   threading.Thread(target=work,daemon=False).start()
+  return False
+ def update_finished(self,error):
+  self.update_busy=False; self.update_button.set_sensitive(True)
+  self.get_application().release()
+  self.status.set_text('Update failed: '+error if error else 'Update installed. Close and reopen Control Center, then restart wallpaper.')
+  return False
  def check_process(self,p):
   if p.poll() is not None:self.status.set_text('Wallpaper exited with code '+str(p.returncode)+'. Check the control panel terminal.')
   return False
 
 if __name__=='__main__':
+ GLib.set_prgname("org.asciiwall.ControlCenter")
  app=Gtk.Application(application_id="org.asciiwall.ControlCenter")
  def activate(app):
   win=app.get_active_window()
