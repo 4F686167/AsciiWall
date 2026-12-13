@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.2.5-alpha — Security & Code Quality Update
+
+### Security
+- Restrict update API requests and redirects to the official GitHub API.
+- Limit release API response size and validate response structure.
+- Harden Git executable resolution and update eligibility checks.
+- Verify candidate Python syntax, required assets and checkout consistency before installation.
+- Harden Hyprland socket ownership, permissions and peer credential checks.
+- Bound Hyprland socket communication time and response size.
+
+### Interface
+- Display an explanatory message when GPU mouse interaction controls are unavailable.
+- Update interaction control visibility when the selected effect or renderer changes.
+
+### Code Quality
+- Extract the embedded Blue Noise texture into a dedicated binary asset.
+- Improve source readability, imports and resource management.
+- Improve exception handling and diagnostic messages.
+- Fix CPU renderer pointer handling.
+- Reduce Ruff findings from 43 to 10.
+- Reduce Bandit findings from 30 to 25, with no high-severity findings in the final Stage 3 audit.
+
+### Testing and Continuous Integration
+- Add 18 automated regression tests.
+- Add GitHub Actions continuous integration.
+- Add Python syntax checks and static analysis regression checks.
+- Validate clean installation and Control Center functionality.
+- Validate GPU rendering, mouse interaction and extended multi-monitor operation.
+- Validate local update installation, backup creation and automatic rollback.
+- Verify configuration and custom preset preservation using SHA-256 checksums.
+
+### Validation Scope
+- Runtime testing performed on Fedora KDE Wayland with two monitors.
+- Update and rollback integration tested using controlled local Git repositories.
+- Hyprland runtime compatibility and other Linux distributions require further validation.
+- Static analysis results do not constitute a guarantee of security.
+
 ## v0.2.4-alpha — Interface & Usability Update
 
 - Redesign the Control Center with native sidebar navigation.

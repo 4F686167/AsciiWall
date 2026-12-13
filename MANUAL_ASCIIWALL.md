@@ -31,7 +31,7 @@ Palettes: amber, crimson, ember, forest, graphite, lavender, mint, mono, ocean, 
 
 The Control Center uses native sidebar navigation with seven sections: Appearance, Colors, Interaction, Settings, Gaming Mode, Performance and Updates. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. Missing recommended fonts are marked Not installed. Run `bash install.sh --fonts-only --dry-run` to check them or `bash install.sh --fonts-only` to install them with confirmation. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage.
 
-Mouse options exposed in the GUI are Lantern (`lantern`), Wake (`wake`), Gravity (`gravity`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
+Mouse options exposed in the GUI are Lantern (`lantern`), Wake (`wake`), Gravity (`gravity`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. The Interaction section displays an explanatory message when GPU mouse effects are unavailable. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
 
 ## Monitors and performance
 

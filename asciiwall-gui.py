@@ -263,6 +263,15 @@ class Panel(Gtk.ApplicationWindow):
    scroll=Gtk.ScrolledWindow(); scroll.set_overlay_scrolling(False); scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC); scroll.set_min_content_height(180)
    grid=Gtk.Grid(column_spacing=14,row_spacing=7); grid.set_border_width(10); scroll.add(grid); add_page(scroll,group)
    offset=0
+   if group=='Interaction':
+    self.interaction_hint=small_hint(
+     'Mouse interaction effects require the GPU renderer. '
+     'Select a GPU-compatible effect in Appearance and '
+     'GPU — OpenGL or Automatic in Settings.'
+    )
+    self.interaction_hint.set_no_show_all(True)
+    grid.attach(self.interaction_hint,0,0,3,1)
+    offset=1
    if group=='Settings':
     self.autostart_toggle=Gtk.CheckButton(label='Start automatically on login')
     self.autostart_toggle.set_tooltip_text('Launch the wallpaper after login. Changes take effect immediately.')
@@ -606,6 +615,7 @@ class Panel(Gtk.ApplicationWindow):
   enable('trail_fade',gpu and value('cursor')=='wake')
   for key in ('gravity_strength','gravity_horizon','gravity_ring','gravity_smoothness'): enable(key,gpu and value('cursor')=='gravity')
   enable('cursor',gpu)
+  self.interaction_hint.set_visible(not gpu)
   self.hints['trail_radius'].set_text('Controls the radius of the gravitational field in pixels.' if value('cursor')=='gravity' else HELP['trail_radius'])
   enable('bpm',gpu and effect in ('topographic','ribbon'))
   enable('storage_mode',gpu and effect=='constellation')

@@ -6,7 +6,7 @@ A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, 
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Experimental alpha — v0.2.3-alpha
+**Development status:** Experimental alpha — v0.2.5-alpha
 
 ## AI-generated development
 
@@ -30,6 +30,41 @@ The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciif
 - Built-in performance monitoring.
 - Experimental KDE Wayland Gaming Mode with fullscreen-aware pause, FPS limiting and recovery.
 - Configurable frame rate, opacity, density and animation speed.
+
+## Security and Code Quality
+
+AsciiWall includes automated regression tests and continuous integration
+through GitHub Actions.
+
+The v0.2.5-alpha update introduces hardened update validation, improved
+socket handling, clearer source code and static analysis regression checks.
+
+| Static analysis | Before | After |
+| --- | ---: | ---: |
+| Ruff findings | 43 | 10 |
+| Bandit findings | 30 | 25 |
+| Bandit high-severity findings | 0 | 0 |
+
+These results describe the development audit and do not guarantee that
+the software is free of vulnerabilities.
+
+Clean installation, GPU rendering, multi-monitor operation, local update
+installation and automatic rollback were tested on Fedora KDE Wayland.
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and security
+limitations.
+
+## Automated Tests
+
+Run the regression test suite from the repository directory:
+
+    python3 -m unittest discover -s tests -v
+
+Development dependencies and static analysis tools are not required for
+normal wallpaper operation.
+
+Continuous integration checks Python syntax, regression tests, asset
+integrity and static analysis findings.
 
 ## Installation
 
