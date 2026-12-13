@@ -1,0 +1,44 @@
+name: AsciiWall CI
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+    branches: [main, development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validation:
+    name: Code validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install development tools
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Validate Python syntax
+        run: python -m py_compile asciiwall*.py tests/*.py scripts/*.py
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Validate Blue Noise asset
+        run: |
+          echo "71a127e3587f1acb3982961254fea08e7867d8f57a49d05873a69ab261aef4e7  assets/blue-noise-r8.bin" | sha256sum --check
+
+      - name: Run static analysis
+        run: python scripts/check_audit.py
