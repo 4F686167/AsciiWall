@@ -30,9 +30,9 @@ SCRIPT = Path(__file__).resolve().with_name('asciiwall.py')
 PARSER = engine.build_parser()
 ACTIONS = {a.dest:a for a in PARSER._actions if a.option_strings}
 GROUPS = {
- 'Appearance': 'effect storage_mode storage_path storage_interval finish charset font finish_intensity font_size speed opacity | mark texture quiet bpm density word finish_mix mix_amount seed style spacing line_width glow min_level glow_radius scale image color_mode rain_chars shimmer invert',
+ 'Appearance': 'effect sandstorm_scale sandstorm_wind sandstorm_storm sandstorm_density storage_mode storage_path storage_interval finish charset font finish_intensity font_size speed opacity | mark texture quiet bpm density word finish_mix mix_amount seed style spacing line_width glow min_level glow_radius scale image color_mode rain_chars shimmer invert',
  'Colors': 'gradient palette color accent bg',
- 'Interaction': 'cursor trail_radius trail_fade gravity_strength gravity_horizon gravity_ring gravity_smoothness | pointer',
+ 'Interaction': 'cursor trail_radius trail_fade sandworm_intensity sandworm_dispersion gravity_strength gravity_horizon gravity_ring gravity_smoothness | pointer',
  'Settings': 'renderer monitor_layout fps monitor | sim_fps aa gl_es no_layer no_patch stats',
 }
 COLORS = {'color','accent','bg','trail_color'}
@@ -72,10 +72,11 @@ CHOICES['monitor_layout']={'independent':'Independent','extended':'Extended — 
 HELP['monitor_layout']='Extended: continuous GPU field (except Field); restart required. CPU: use Independent or Primary only.'
 HELP['cursor']='Lantern illuminates the field; Wake leaves a persistent distortion along the cursor path. GPU only.'
 CHOICES['cursor']['wake']='Wake'
+CHOICES['cursor']['sandworm']='Sandworm'
 NAMES.update({'finish_intensity':'Finish intensity','finish_mix':'Dither overlay','mix_amount':'Overlay intensity'})
 HELP.update({'finish_intensity':'Blend the selected finish with the smooth field. Legacy is unchanged.','finish_mix':'Optional Bayer or Blue Noise overlay.','mix_amount':'Blend strength of the optional overlay.'})
 HELP['stats']='Shows diagnostics in the terminal. The Performance tab works even when this option is off.'
-EFFECT_LABELS={'topographic':'Topographic — terrain','ribbon':'Ribbon — flowing ribbons','contour':'Contour — contour lines','rain':'Rain — ASCII rain','wave':'Wave — waves','stars':'Stars — starfield','image':'Image — custom image','aurora':'Aurora — lights','fluid':'Fluid — flow','caustics':'Caustics — reflections','halo':'Halo — rings','ripple':'Ripple — ripples','mesh':'Mesh — grid','field':'Field — text field','constellation':'Constellation — connected stars'}
+EFFECT_LABELS={'sandstorm':'Sandstorm — desert dunes','topographic':'Topographic — terrain','ribbon':'Ribbon — flowing ribbons','contour':'Contour — contour lines','rain':'Rain — ASCII rain','wave':'Wave — waves','stars':'Stars — starfield','image':'Image — custom image','aurora':'Aurora — lights','fluid':'Fluid — flow','caustics':'Caustics — reflections','halo':'Halo — rings','ripple':'Ripple — ripples','mesh':'Mesh — grid','field':'Field — text field','constellation':'Constellation — connected stars'}
 
 
 def effect_label(effect):
@@ -110,7 +111,7 @@ HELP.update({
     'no_patch': 'Disable differential CPU drawing updates if rendering artifacts occur. May increase drawing work.',
     'fps': 'Maximum drawing frame rate; actual FPS depends on rendering and display timing.',
     'sim_fps': 'CPU background simulation update rate; blank uses the effect default.',
-    'cursor': 'Choose Lantern, Wake, Gravity or Off. GPU only.',
+    'cursor': 'Choose Lantern, Wake, Gravity, Sandworm or Off. GPU only.',
     'storage_mode': 'Static uses fixed connection density; Combined uses local mounted filesystems, System uses root, and Selected uses a chosen mount.',
     'storage_interval': 'How often filesystem usage is sampled, in seconds; shorter intervals update more frequently.',
 })
@@ -119,6 +120,14 @@ SLIDERS = {'finish_intensity':(0,1,.05), 'mix_amount':(0,1,.05), 'font_size':(6,
 NAMES.update({'gravity_strength':'Gravity Strength','gravity_horizon':'Core Compression','gravity_ring':'Ring Intensity','gravity_smoothness':'Smoothness (s)'})
 HELP.update({'gravity_strength':'Controls how strongly the ASCII field bends around the cursor.','gravity_horizon':'Controls the strength and extent of the central ASCII compression.','gravity_ring':'Brightness of the ring around the compressed core.','gravity_smoothness':'Time constant for cursor following; zero follows instantly.'})
 SLIDERS.update({'gravity_strength':(0,2,.05),'gravity_horizon':(.05,.5,.01),'gravity_ring':(0,1,.05),'gravity_smoothness':(0,.3,.01)})
+NAMES.update({'sandworm_intensity':'Sand Intensity','sandworm_dispersion':'Sand Dispersion'})
+HELP.update({'sandworm_intensity':'Amount of windblown sand. 0 disables airborne grains; 1 preserves the original Sandworm V3.','sandworm_dispersion':'Controls lateral spread and wind drift of the airborne sand. Lower values keep grains near the trail. 1 is the original V3.'})
+SLIDERS.update({'sandworm_intensity':(0,2,.05),'sandworm_dispersion':(.25,2,.05)})
+
+
+NAMES.update({'sandstorm_scale': 'Dune scale', 'sandstorm_wind': 'Wind speed', 'sandstorm_storm': 'Storm intensity', 'sandstorm_density': 'Sand density'})
+HELP.update({'sandstorm_scale': 'Higher values produce larger dunes.', 'sandstorm_wind': 'Speed of airborne sand, independent of terrain motion.', 'sandstorm_storm': 'Strength of atmospheric dust and gusts.', 'sandstorm_density': 'Amount of visible airborne sand.'})
+SLIDERS.update({'sandstorm_scale': (0.5, 3.0, 0.05), 'sandstorm_wind': (0.0, 3.0, 0.05), 'sandstorm_storm': (0.0, 2.0, 0.05), 'sandstorm_density': (0.0, 2.0, 0.05)})
 
 
 def small_hint(message):
@@ -338,7 +347,7 @@ class Panel(Gtk.ApplicationWindow):
       w.append(name,name.replace('-',' ').title()); w.categories[name]='Other'; w.previews[name]=engine.CHARSETS[name]
      w.entry.set_placeholder_text('Default or custom characters')
     elif a.choices:
-     w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v).replace("-"," ").title()))) for v in a.choices if key!='cursor' or v in ('lantern','wake','gravity','off')]
+     w=ChoiceButton(); [w.append(str(v), (effect_label(v) if key=='effect' else CHOICES.get(key,{}).get(v,str(v).replace("-"," ").title()))) for v in a.choices if key!='cursor' or v in ('lantern','wake','gravity','sandworm','off')]
     elif key in SLIDERS:
      lo,hi,step=SLIDERS[key]; w=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,lo,hi,step); w.set_digits(2 if step<.1 else 1); w.set_value_pos(Gtk.PositionType.RIGHT)
     elif isinstance(a.default,bool): w=Gtk.CheckButton(label='Enabled')
@@ -612,12 +621,15 @@ class Panel(Gtk.ApplicationWindow):
   enable('texture',glyphs); enable('charset',glyphs and (not gpu or value('texture')!='letters'))
   for b in self.gradient_swatches.values(): b.set_sensitive(gpu)
   enable('trail_radius',gpu and value('cursor')!='off')
-  enable('trail_fade',gpu and value('cursor')=='wake')
+  enable('trail_fade',gpu and value('cursor') in ('wake','sandworm'))
   for key in ('gravity_strength','gravity_horizon','gravity_ring','gravity_smoothness'): enable(key,gpu and value('cursor')=='gravity')
+  for key in ('sandworm_intensity','sandworm_dispersion'): enable(key,gpu and value('cursor')=='sandworm')
   enable('cursor',gpu)
   self.interaction_hint.set_visible(not gpu)
   self.hints['trail_radius'].set_text('Controls the radius of the gravitational field in pixels.' if value('cursor')=='gravity' else HELP['trail_radius'])
   enable('bpm',gpu and effect in ('topographic','ribbon'))
+  for key in ('sandstorm_scale', 'sandstorm_wind', 'sandstorm_storm', 'sandstorm_density'):
+   enable(key,gpu and effect=='sandstorm')
   enable('storage_mode',gpu and effect=='constellation')
   enable('storage_path',gpu and effect=='constellation' and value('storage_mode')=='selected')
   enable('storage_interval',gpu and effect=='constellation' and value('storage_mode')!='static')
@@ -626,7 +638,7 @@ class Panel(Gtk.ApplicationWindow):
   enable('image',effect=='image'); enable('color_mode',effect=='image'); enable('shimmer',effect=='image'); enable('rain_chars',effect=='rain')
   self.widgets['finish'].set_tooltip_text(descriptions.get(finish,HELP['finish']))
   self.widgets['finish_intensity'].set_tooltip_text(self.hints['finish_intensity'].get_text())
-  self.hints['cursor'].set_text({'lantern':'Local illumination around the pointer.','wake':'A persistent wave-like trail follows cursor movement; faster motion produces stronger distortion.','gravity':'Compresses the ASCII field into a singularity with a luminous ring.','off':'Mouse interaction disabled.'}.get(value('cursor'),HELP['cursor']))
+  self.hints['cursor'].set_text({'lantern':'Local illumination around the pointer.','wake':'A persistent wave-like trail follows cursor movement; faster motion produces stronger distortion.','gravity':'Compresses the ASCII field into a singularity with a luminous ring.','sandworm':'A burrowing trail displaces the field, raising sand-like ridges that gradually fade.','off':'Mouse interaction disabled.'}.get(value('cursor'),HELP['cursor']))
  def update_performance(self):
   values={k:'—' for k in self.perf_labels}; engines=running_engines()
   values['state']='Running' if engines else 'Stopped'
@@ -686,7 +698,7 @@ class Panel(Gtk.ApplicationWindow):
   for k,w in self.widgets.items():
    v=getattr(args,k)
    if k=='cursor' and v in ('ripple','resonance','fluid'): v='wake'
-   if k=='cursor' and v not in ('lantern','wake','gravity','off'): v='lantern'
+   if k=='cursor' and v not in ('lantern','wake','gravity','sandworm','off'): v='lantern'
    if k=='charset':
     if not w.set_active_id(v): w.entry.set_text(str(v or ''))
    elif k=='font': w.entry.set_text(str(v or 'monospace'))

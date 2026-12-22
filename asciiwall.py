@@ -1376,6 +1376,7 @@ GRADIENT_PALETTES = {
     'solarized': ('#090b10', '#268bd2', '#2aa198', '#859900', '#b58900', '#cb4b16'),
     'autumn': ('#090b10', '#728c45', '#d4a017', '#e76f51', '#9b2226'),
     'prism': ('#090b10', '#ff4040', '#ffb000', '#dfff00', '#00e5a0', '#008cff', '#a855f7'),
+    'spice-storm': ('#301309', '#743015', '#B65320', '#E99A42', '#FFD28C'),
 }
 GRADIENT_ALIASES = {'thermal-violet': 'nebula', 'thermal-lime': 'toxic', 'thermal-prism': 'prism', 'wrapped-hyper': 'cyberpunk', 'wrapped-sunset': 'retrowave', 'wrapped-cyan': 'glacier', 'wrapped-aura': 'nebula', 'wrapped-acid': 'cyberpunk', 'wrapped-solar': 'retrowave', 'ember': 'inferno', 'cobalt': 'glacier', 'cyanotype': 'glacier', 'riso-vermilion': 'inferno', 'phosphor': 'matrix', 'editorial-ink': 'nord', 'wcag-cobalt': 'solarized', 'wcag-amber': 'retrowave', 'wcag-teal': 'deep-ocean', 'wcag-paper': 'solarized'}
 
@@ -1385,10 +1386,10 @@ def normalize_gradient(value):
 
 PRESETS = ["fluid", "drift", "halo", "caustics", "contour", "ripple", "mesh",
            "interference", "constellation", "cascade", "capillary",
-           "aurora", "topographic", "ribbon", "field"]
+           "aurora", "topographic", "ribbon", "field", "sandstorm"]
 # preset com resposta propria do cursor (cursor "auto")
 OWN_CURSOR = {"ripple", "capillary"}
-CURSOR_MODES = {"off": 0, "trail": 1, "fluid": 2, "lantern": 3, "own": 4, "ripple": 5, "resonance": 5, "wake": 5, "gravity": 6}
+CURSOR_MODES = {"off": 0, "trail": 1, "fluid": 2, "lantern": 3, "own": 4, "ripple": 5, "resonance": 5, "wake": 5, "gravity": 6, "sandworm": 7}
 
 # --------------------------------------------------------------------------
 # Shaders
@@ -1407,6 +1408,11 @@ uniform vec2  uGrid;
 uniform vec4 uView;
 uniform float uAspect;
 uniform float uTime;
+uniform float uDuneScale;
+uniform float uWindSpeed;
+uniform float uStormIntensity;
+uniform float uSandDensity;
+
 uniform float uQuiet;
 uniform float uStorage;
 uniform float uBpm;         // sincronizacao ritmica manual; 0 = desligada
@@ -1457,6 +1463,157 @@ float bayer8(vec2 cell){
 }
 
 // rastro do cursor: 1 no cursor, some com a idade e a distancia
+
+uniform float uSandwormIntensity;
+uniform float uSandwormDispersion;
+
+// Sandworm V3: raised sand and localized airborne plumes.
+vec4 sandwormAt(vec2 q){
+  float radius = max(uRadius, 4.0 / uGrid.y);
+  float lifetime = clamp(1.65 / max(uFade, 0.01), 0.3, 3.0);
+  if (uTrail[0].w <= 0.0 || uTrail[0].z >= lifetime)
+    return vec4(0.0);
+
+  int count = 0;
+  for (int i = 0; i < 24; ++i){
+    if (uTrail[i].w <= 0.0) break;
+    count++;
+  }
+  if (count < 2) return vec4(0.0);
+
+  float best = 100.0, bodyWidth = radius;
+  float bodyAge = 0.0, bodyFade = 0.0, bodyHead = 0.0;
+  vec2 bodyDelta = vec2(0.0);
+  float traveled = 0.0;
+  float airborne = 0.0;
+  float windStrength = 1.0;
+#if PRESET == 15
+  // Match the prevailing wind of Sandstorm; other scenes retain the default.
+  windStrength = uWindSpeed;
+#endif
+  float windTime = uTime * windStrength;
+  float windAngle = 0.28 + sin(windTime * 0.045) * 0.20 + sin(windTime * 0.019) * 0.10;
+  vec2 windDir = vec2(cos(windAngle), sin(windAngle));
+  vec2 crossWind = vec2(-windDir.y, windDir.x);
+  float dustLife = clamp(lifetime * 0.58, 0.23, 1.45);
+  for (int i = 0; i < 23; ++i){
+    if (i + 1 >= count) break;
+    vec4 a = uTrail[i], b = uTrail[i + 1];
+    if (a.z >= lifetime) break;
+
+    // The mark w=2 separates a true cursor jump or re-entry, not a pause.
+    if (a.w > 1.5){
+      traveled = 0.0;
+      continue;
+    }
+    vec2 segment = a.xy - b.xy;
+    float len = length(segment);
+    if (len < 0.00001) continue;
+    float arc = traveled;
+    traveled += len;
+
+    float along = clamp(dot(q - b.xy, segment) / (len * len), 0.0, 1.0);
+    vec2 center = mix(b.xy, a.xy, along);
+    float age = mix(b.z, a.z, along);
+    float back = arc + (1.0 - along) * len;
+    float fade = 1.0 - smoothstep(0.0, lifetime, age);
+    float sampleIndex = float(i) + 1.0 - along;
+    float endDistance = float(count - 1) - sampleIndex;
+    float tail = smoothstep(0.0, min(5.0, float(count - 1)), endDistance);
+    float strength = fade * tail;
+    if (strength <= 0.001) continue;
+
+    // Broad leading mound, slimmer and gently undulating body.
+    float head = exp(-back / (radius * 1.20));
+    float width = radius * mix(0.28, mix(0.66, 1.0, head),
+                               sqrt(clamp(strength, 0.0, 1.0)));
+    vec2 tangent = segment / len;
+    vec2 side = vec2(-tangent.y, tangent.x);
+
+    // Ejected grains travel outward while the prevailing wind advects them.
+    // Segment length divided by elapsed time measures actual cursor speed.
+    if (a.z < dustLife && uSandwormIntensity > 0.0) {
+      float dt = max(0.016, b.z - a.z);
+      float drive = smoothstep(0.65, 13.0, len / (radius * dt));
+      if (drive > 0.01) {
+        float averageAge = 0.5 * (a.z + b.z);
+        vec2 drift = windDir * radius * averageAge * (0.35 + 0.53 * drive) * windStrength * uSandwormDispersion;
+        float airAlong = clamp(dot(q - drift - b.xy, segment) / (len * len), 0.0, 1.0);
+        float airAge = mix(b.z, a.z, airAlong);
+        float airBack = arc + (1.0 - airAlong) * len;
+
+        drift = windDir * radius * airAge * (0.35 + 0.53 * drive) * windStrength * uSandwormDispersion;
+        vec2 airDelta = (q - mix(b.xy, a.xy, airAlong) - drift) / radius;
+        float sideways = abs(dot(airDelta, side));
+        float longitudinal = abs(dot(airDelta, tangent));
+        float rise = smoothstep(0.0, 0.20, airAge);
+        float spread = 0.68 + rise * (0.20 + drive * 0.44) * uSandwormDispersion;
+        float thickness = 0.19 + rise * (0.08 + 0.18 * drive) * uSandwormDispersion;
+        float lane = (sideways - spread) / thickness;
+        float wings = exp(-lane * lane);
+        // Fan at the leading mound, contained close to the sand surface.
+        float front = exp(-airBack / (radius * 1.5));
+        float cap = 1.0 - smoothstep(0.12, 0.82 + 0.23 * front, longitudinal);
+        float settle = 1.0 - smoothstep(0.18 * dustLife, dustLife, airAge);
+        float airIndex = float(i) + 1.0 - airAlong;
+        float airTail = smoothstep(0.0, min(5.0, float(count - 1)),
+                                   float(count - 1) - airIndex);
+        float plume = wings * cap * settle * airTail * drive;
+        airborne = max(airborne, plume * (0.78 + 0.22 * front));
+      }
+    }
+
+    float sway = sin(dot(center, vec2(1.9, 1.1)) / radius + uTime * 1.7);
+    center += side * radius * 0.13 * sway * (1.0 - head) * strength;
+
+    vec2 delta = q - center;
+    float d = length(delta) / max(width, 0.00001);
+    float score = d / max(0.30, sqrt(strength));
+    if (d >= 1.75 || score >= best) continue;
+    best = score;
+    bodyWidth = width;
+    bodyDelta = delta;
+    bodyAge = age;
+    bodyFade = strength;
+    bodyHead = head;
+  }
+  // Wind-aligned, animated grain clusters. A weak mist keeps the
+  // airborne sand visible without filling the desktop with bright lines.
+  float dustLight = 0.0;
+  if (airborne > 0.001) {
+    vec2 airTexture = vec2(dot(q, windDir) * 96.0, dot(q, crossWind) * 175.0);
+    airTexture -= vec2(windTime * 10.5, uTime * 0.8);
+    float grains = smoothstep(0.40, 0.77, vnoise(airTexture));
+    float sparks = smoothstep(0.67, 0.90, vnoise(airTexture * 1.70 + 6.4));
+    float cloud = 0.55 + 0.45 * vnoise(airTexture * 0.13 - vec2(uTime * 0.32, 0.0));
+    dustLight = airborne * cloud * (0.19 + 0.78 * grains + 0.22 * sparks) * uSandwormIntensity;
+  }
+  if (bodyFade <= 0.0) return vec4(0.0, 0.0, dustLight, 0.0);
+
+  // Relief from a raised cross-section: bright facing slope, soft opposite
+  // shadow. The dunes themselves are displaced instead of drawing a dark line.
+  float distanceToBody = length(bodyDelta);
+  float d = distanceToBody / max(bodyWidth, 0.00001);
+  vec2 outward = bodyDelta / max(distanceToBody, 0.00001);
+  float envelope = (1.0 - smoothstep(1.05, 1.75, d)) * bodyFade;
+  float mound = exp(-2.8 * d * d);
+  float slope = clamp(3.2 * d * mound, 0.0, 1.0);
+  vec2 sun = normalize(vec2(-0.85, -0.35));
+  float facing = dot(outward, sun);
+  float bankDistance = (d - 0.92) * 3.9;
+  float bank = exp(-bankDistance * bankDistance);
+  // A restrained surface ripple and fine, intermittent windblown grains.
+  float ripples = 0.90 + 0.10 * cos(bodyAge * 21.0 - uTime * 1.4);
+  float grains = smoothstep(0.64, 0.91,
+      vnoise(q * 135.0 + vec2(-uTime * 2.6, -uTime * 0.7)));
+  float dust = bank * grains * 0.18 * uSandwormIntensity;
+  vec2 displacement = -bodyDelta * (0.84 * mound + 0.20 * bank) * envelope;
+  float highlight = envelope * (0.28 * mound + 0.76 * slope * max(facing, 0.0)
+                    + bank * 0.18 * ripples + dust + 0.18 * bodyHead * mound);
+  float shadow = envelope * (0.68 * slope * max(-facing, 0.0) + 0.08 * bank);
+  return vec4(displacement, min(1.15, highlight + dustLight), shadow);
+}
+
 float wakeAt(vec2 q){
   float m = 0.0;
   for (int i = 0; i < 24; i++){
@@ -1780,6 +1937,211 @@ void sceneRibbon(vec2 q, float t, out float T, out float A){
 }
 
 
+
+// Sandstorm: asymmetric dunes, wind ripples and drifting dust.
+
+
+
+// Sandstorm V4: multiscale aeolian terrain.
+
+
+
+float sandstormHeight(vec2 p){
+    float n1 = vnoise(p * 0.65);
+    float n2 = vnoise(p * 1.45 + 8.3);
+    float n3 = vnoise(p * 2.8 - 4.7);
+
+    // Local variation in ridge direction and spacing.
+    float bend = sin(p.y * 2.4 + n1 * 5.0) * 1.7;
+    float phase = p.x * 18.0
+                + bend
+                + n2 * 7.0
+                + n3 * 1.4;
+
+    float cycle = fract(phase / 6.2831853);
+    float peak = 0.72 + n1 * 0.10;
+
+    // Long windward slope and short slip face.
+    float dune = smoothstep(0.0, peak, cycle)
+               * (1.0 - smoothstep(peak, 1.0, cycle));
+
+    // Interrupt continuous ridges.
+    float mask = smoothstep(
+        0.22, 0.68,
+        vnoise(p * vec2(1.3, 2.8) + 12.0)
+    );
+
+    // Smaller dunes between larger formations.
+    float secondary = 0.5 + 0.5 * sin(
+        p.x * 31.0
+        + p.y * 5.0
+        + n2 * 9.0
+    );
+
+    secondary = pow(secondary, 2.4);
+
+    return dune * mask * 0.70
+         + secondary * (1.0 - mask * 0.75) * 0.23
+         + n1 * 0.14;
+}
+
+// Subtle Atmosphere V4.2
+void sceneSandstorm(vec2 q, float t, out float T, out float A){
+    float windTime = t * uWindSpeed;
+
+    // Slowly changing prevailing wind.
+    float angle = 0.28
+                + sin(windTime * 0.045) * 0.20
+                + sin(windTime * 0.019) * 0.10;
+
+    vec2 windDir = vec2(cos(angle), sin(angle));
+    vec2 crossWind = vec2(-windDir.y, windDir.x);
+
+    float strength = 0.75
+                   + sin(windTime * 0.13) * 0.20;
+
+    // Wide aerial view with slow terrain migration.
+    vec2 travel = vec2(
+        t * 0.035,
+        t * 0.010 - cos(t * 0.045) * 0.17
+    );
+
+    vec2 terrain = q * (2.8 / uDuneScale) - travel;
+
+    vec2 p = vec2(
+        dot(terrain, vec2(0.96, 0.28)),
+        dot(terrain, vec2(-0.28, 0.96))
+    );
+
+    // Gradual local deformation.
+    p.x += vnoise(p * 0.8 + t * 0.018) * 0.22;
+    p.y += vnoise(p * 0.6 - t * 0.012) * 0.18;
+
+    // Terrain height and directional slope.
+    float h = sandstormHeight(p);
+    float hx = sandstormHeight(p + vec2(0.018, 0.0));
+    float hy = sandstormHeight(p + vec2(0.0, 0.018));
+
+    vec2 slope = vec2(hx - h, hy - h) / 0.018;
+
+    vec3 normal = normalize(vec3(-slope * 0.22, 1.0));
+    vec3 sun = normalize(vec3(-0.85, -0.35, 0.65));
+
+    float light = clamp(dot(normal, sun), 0.0, 1.0);
+    float crest = smoothstep(0.42, 0.72, h);
+
+    // Fine ripples shaped by local terrain.
+    float ripplePhase = dot(q, windDir) * 210.0
+                      + h * 18.0
+                      + vnoise(p * 3.0) * 7.0
+                      - windTime * 0.25;
+
+    float ripple = 0.5 + 0.5 * sin(ripplePhase);
+    float rippleMask = smoothstep(0.25, 0.85, light);
+
+    // Fine surface grain.
+    float grain = vnoise(q * 180.0);
+
+
+    // Continuous wind displacement.
+    vec2 drift = vec2(
+        windTime * 0.18,
+        windTime * 0.05 - cos(windTime * 0.045) * 0.25
+    );
+
+    vec2 airPos = q - drift;
+
+    // Large moving atmospheric fronts.
+    float front = vnoise(vec2(
+        dot(airPos, windDir) * 2.4,
+        dot(airPos, crossWind) * 5.5
+    ));
+
+    float turbulence = vnoise(
+        airPos * 8.0 + vec2(3.7, 8.2)
+    );
+
+    float atmosphere = smoothstep(
+        0.30, 0.85,
+        front * 0.75 + turbulence * 0.25
+    );
+
+    // Elongated streams of windblown sand.
+    float stream = vnoise(vec2(
+        dot(airPos, windDir) * 4.0,
+        dot(airPos, crossWind) * 38.0
+    ));
+
+    float sandStream = smoothstep(
+        0.48, 0.90, stream
+    ) * atmosphere;
+
+    // Fast airborne sand following the wind.
+    vec2 air = vec2(
+        dot(q, windDir) * 8.0 - windTime * 1.2,
+        dot(q, crossWind) * 110.0
+    );
+
+    float dust = smoothstep(
+        0.55, 0.94, vnoise(air)
+    );
+
+    // Large atmospheric gusts.
+    float gust = vnoise(vec2(
+        dot(q, windDir) * 3.0 - windTime * 0.48,
+        dot(q, crossWind) * 7.0
+    ));
+
+    float storm = smoothstep(0.30, 0.85, gust)
+                * strength;
+
+    dust *= uSandDensity;
+    sandStream *= uSandDensity * uStormIntensity;
+    atmosphere *= uStormIntensity;
+    storm *= uStormIntensity;
+
+    // Approximate sand lifting from dune crests.
+    float lift = crest
+               * max(dust, sandStream)
+               * strength;
+
+    // Softer shadows and natural surface shading.
+    float surface = 0.22
+                  + light * 0.36
+                  + h * 0.14
+                  + ripple * rippleMask * 0.07
+                  + grain * 0.045;
+
+    // Airborne dust softens terrain contrast.
+    surface = mix(
+        surface, 0.65,
+        clamp(atmosphere * strength * 0.18, 0.0, 1.0)
+    );
+
+    surface += sandStream * 0.035;
+
+    T = clamp(
+        surface
+        + storm * 0.12
+        + dust * 0.05
+        + lift * 0.07,
+        0.0, 1.0
+    );
+
+    A = clamp(
+        0.12
+        + light * 0.18
+        + ripple * rippleMask * 0.23
+        + grain * 0.16
+        + dust * 0.18
+        + lift * 0.09
+        + storm * 0.10
+        + sandStream * 0.06
+        + atmosphere * 0.035,
+        0.0, 1.0
+    );
+}
+
 void sceneField(vec2 q, vec2 uvTop, float t, out float T, out float A){
   float flow = fbm(q * 2.2 + vec2(t * 0.08, -t * 0.05));
   float m = texture(uWord, uvTop).r;
@@ -1800,6 +2162,11 @@ void main(){
   float cursorRing = 0.0;
   if (uCursor == 1) W = wakeAt(q);
   vec2 qs = q;
+  vec4 sandworm = vec4(0.0);
+  if (uCursor == 7) {
+    sandworm = sandwormAt(q);
+    qs += sandworm.xy;
+  }
   if (uCursor == 2) qs += fluidWarp(q);
   if (uCursor == 5) {
     float radius = max(uRadius, 0.0001);
@@ -1851,6 +2218,8 @@ void main(){
   sceneTopographic(qs, cell, t, T, A);
 #elif PRESET == 13
   sceneRibbon(qs, t, T, A);
+#elif PRESET == 15
+  sceneSandstorm(qs, t, T, A);
 #else
   sceneField(qs, localUv + (qs - q) / vec2(uAspect, 1.0), t, T, A);
 #endif
@@ -1859,6 +2228,11 @@ void main(){
   if (uCursor == 5){
     T = max(T, cursorRing * 0.75);
     A = max(A, cursorRing * 0.85);
+  }
+  if (uCursor == 7){
+    T = clamp(T + (0.14 + 0.28 * (1.0 - T)) * sandworm.z
+                - (0.12 + 0.24 * T) * sandworm.w, 0.0, 1.0);
+    A = clamp(A + 0.14 * sandworm.z - 0.12 * sandworm.w, 0.0, 1.0);
   }
   if (uCursor == 3){
     float d = length(q - uPtr.xy) / (uRadius * 2.4);
@@ -2178,6 +2552,14 @@ class GLRenderer:
             self._uniform("glUniform1i", p, "uWord", 2)
             self._field_static = field_key
         self._uniform("glUniform1f", p, "uTime", t * cfg["speed"])
+        if cfg["cursor"] == 7:
+            self._uniform("glUniform1f", p, "uSandwormIntensity", cfg["sandworm_intensity"])
+            self._uniform("glUniform1f", p, "uSandwormDispersion", cfg["sandworm_dispersion"])
+        if cfg["preset"] == "sandstorm":
+            self._uniform("glUniform1f", p, "uDuneScale", cfg["sandstorm_scale"])
+            self._uniform("glUniform1f", p, "uWindSpeed", cfg["sandstorm_wind"])
+            self._uniform("glUniform1f", p, "uStormIntensity", cfg["sandstorm_storm"])
+            self._uniform("glUniform1f", p, "uSandDensity", cfg["sandstorm_density"])
         self._uniform("glUniform1f", p, "uStorage", cfg.get("storage_level", -1.0))
         if trail or self._trail_active is not False:
             loc = self._loc(p, "uTrail")
@@ -2428,7 +2810,10 @@ class WakeHistory:
         self.last = None
         self.last_emit = -1e9
 
-    def update(self, pos, now, radius):
+    def update(self, pos, now, radius, sandworm=False):
+        if sandworm:
+            self.update_sandworm(pos, now, radius)
+            return
         self.points = [p for p in self.points if now-p[2] < 3.0][-24:]
         if pos is None:
             self.last = None
@@ -2447,6 +2832,33 @@ class WakeHistory:
             self.last = (*pos, now)
         elif distance < 1.0:
             self.last = (*pos, now)
+
+    def update_sandworm(self, pos, now, radius):
+        # Keep the previous wake on pauses; only the point ages erase it.
+        self.points = [p for p in self.points if now - p[2] < 3.0][-24:]
+        if pos is None:
+            self.last = None
+            return
+        if self.last is None:
+            # Start a disconnected segment without abruptly clearing old sand.
+            self.points = [*self.points[-23:], (*pos, now, 2.0)]
+            self.last = (*pos, now)
+            return
+        x, y, previous = self.last
+        distance = math.hypot(pos[0] - x, pos[1] - y)
+        if distance < max(3.0, radius * 0.15) or now - previous < 0.04:
+            return
+
+        if distance > max(1800.0, radius * 20.0):
+            # Real jumps break the path, but the old wake still fades normally.
+            self.points = [*self.points[-23:], (*pos, now, 2.0)]
+        else:
+            # After a fully expired wake, resume at the last nearby position.
+            # Do not resurrect any of the expired body.
+            if not self.points:
+                self.points = [(x, y, now - 0.04, 2.0)]
+            self.points = [*self.points[-23:], (*pos, now, 1.0)]
+        self.last = (*pos, now)
 
     def snapshot(self, now, ox=0, oy=0):
         return [(x-ox, y-oy, now-t, strength) for x,y,t,strength in reversed(self.points) if now-t < 3.0]
@@ -2538,10 +2950,16 @@ def make_gl_cfg(args):
         "glow": 0.8 * args.glow, "opacity": max(0.0, min(1.0, args.opacity)),
         "speed": args.speed, "bpm": max(0.0, min(300.0, args.bpm)), "quiet": max(0.0, min(1.0, args.quiet)),
         "radius_px": args.trail_radius, "fade": 1.0 / max(0.05, args.trail_fade) * 0.55, "word": args.word,
+        "sandstorm_scale": args.sandstorm_scale,
+        "sandstorm_wind": args.sandstorm_wind,
+        "sandstorm_storm": args.sandstorm_storm,
+        "sandstorm_density": args.sandstorm_density,
         "gravity_strength": args.gravity_strength,
         "gravity_horizon": args.gravity_horizon,
         "gravity_ring": args.gravity_ring,
         "gravity_smoothness": args.gravity_smoothness,
+        "sandworm_intensity": args.sandworm_intensity,
+        "sandworm_dispersion": args.sandworm_dispersion,
         "debug": args.stats}
 
 
@@ -2774,11 +3192,11 @@ def run_gtk_gl(args):
                 self.hist.update(self.local, now)
                 if self.local is None:
                     self.hist.prune(now)
-            if cfg["cursor"] == 5:
+            if cfg["cursor"] in (5, 7):
                 if args.monitor_layout == "extended" and cfg["preset"] != "field":
-                    resonance.update(shared["pos"], now, cfg["radius_px"])
+                    resonance.update(shared["pos"], now, cfg["radius_px"], sandworm=cfg["cursor"] == 7)
                 else:
-                    self.resonance.update(self.local, now, cfg["radius_px"])
+                    self.resonance.update(self.local, now, cfg["radius_px"], sandworm=cfg["cursor"] == 7)
             self.area.queue_render()
             return True
 
@@ -2809,7 +3227,7 @@ def run_gtk_gl(args):
             trail = self.hist.snapshot(now) if cfg["cursor"] in (1, 2, 4) else []
             ptr = self.local if cfg["cursor"] else None
             extended = args.monitor_layout == "extended" and cfg["preset"] != "field"
-            if cfg["cursor"] == 5:
+            if cfg["cursor"] in (5, 7):
                 trail = resonance.snapshot(now, self.geo.x, self.geo.y) if extended else self.resonance.snapshot(now)
             self.renderer.view = (self.geo.x-left, self.geo.y-top, total_w, total_h) if extended else None
             if extended and cfg["cursor"] and shared["pos"] is not None:
@@ -2935,13 +3353,19 @@ def build_parser():
                    help="gl = OpenGL; cpu = Cairo; auto selects the backend by effect")
     p.add_argument("--palette", choices=sorted(PALETTES), default="violet",
                    help="built-in palettes (--color/--accent/--bg override them)")
-    p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "wake", "gravity", "resonance", "ripple", "off"], default="lantern",
-                   help="mouse response (GL): trail, fluid, lantern, wake, gravity (resonance and ripple are legacy aliases)")
+    p.add_argument("--cursor", choices=["auto", "trail", "fluid", "lantern", "wake", "gravity", "sandworm", "resonance", "ripple", "off"], default="lantern",
+                   help="mouse response (GL): trail, fluid, lantern, wake, gravity, sandworm (resonance and ripple are legacy aliases)")
     p.add_argument("--gravity-strength", type=float, default=1.0, help="Gravity: strength (0 to 2)")
     p.add_argument("--gravity-horizon", "--gravity-core-compression", dest="gravity_horizon", type=float, default=0.22, help="Gravity: core compression and extent (0.05 to 0.5)")
     p.add_argument("--gravity-ring", type=float, default=0.65, help="Gravity: ring (0 to 1)")
     p.add_argument("--gravity-smoothness", type=float, default=0.08, help="Gravity: smoothness (0 to 0.3)")
+    p.add_argument("--sandworm-intensity", type=float, default=1.0, help="Sandworm: airborne sand intensity (0 to 2)")
+    p.add_argument("--sandworm-dispersion", type=float, default=1.0, help="Sandworm: lateral spread and wind drift (0.25 to 2)")
     p.add_argument("--finish", choices=FINISHES, default="legacy", help="GPU drawing style; legacy respects --mark")
+    p.add_argument("--sandstorm-scale", type=float, default=1.0, help='Higher values produce larger dunes.')
+    p.add_argument("--sandstorm-wind", type=float, default=1.0, help='Speed of airborne sand, independent of terrain motion.')
+    p.add_argument("--sandstorm-storm", type=float, default=1.0, help='Strength of atmospheric dust and gusts.')
+    p.add_argument("--sandstorm-density", type=float, default=1.0, help='Amount of visible airborne sand.')
     p.add_argument("--finish-intensity", type=float, default=1.0, help="GPU finish strength (0 to 1)")
     p.add_argument("--finish-mix", choices=["off", "bayer", "blue-noise"], default="off", help="Optional GPU dithering overlay")
     p.add_argument("--mix-amount", type=float, default=0.0, help="GPU overlay strength (0 to 1)")
@@ -3047,7 +3471,7 @@ LIVE_IMMUTABLE = {"monitor_layout", "renderer", "no_layer", "monitor", "pointer"
 def print_catalog():
     print("GPU effects:  " + ", ".join(PRESETS))
     print("CPU effects:  contour, rain, wave, stars, image")
-    print("Cursor:        auto, trail, fluid, lantern, wake, gravity, off")
+    print("Cursor:        auto, trail, fluid, lantern, wake, gravity, sandworm, off")
     print("Finishes:      " + ", ".join(FINISHES))
     print("Gradients:     off, " + ", ".join(sorted(GRADIENT_PALETTES)))
     print("Dither overlay: off, bayer, blue-noise")
@@ -3059,9 +3483,21 @@ def print_catalog():
 
 def validate_numeric_args(args):
     """Falha cedo com mensagens claras para valores que poderiam quebrar o desenho."""
+    if not 0.5 <= args.sandstorm_scale <= 3.0:
+        raise SystemExit("--sandstorm-scale must be between 0.5 and 3.0")
+    if not 0.0 <= args.sandstorm_wind <= 3.0:
+        raise SystemExit("--sandstorm-wind must be between 0.0 and 3.0")
+    if not 0.0 <= args.sandstorm_storm <= 2.0:
+        raise SystemExit("--sandstorm-storm must be between 0.0 and 2.0")
+    if not 0.0 <= args.sandstorm_density <= 2.0:
+        raise SystemExit("--sandstorm-density must be between 0.0 and 2.0")
     for key in ("finish_intensity", "mix_amount"):
         if not 0 <= getattr(args, key) <= 1:
             raise SystemExit(f"{key} must be between 0 and 1")
+    if not 0 <= args.sandworm_intensity <= 2:
+        raise SystemExit("--sandworm-intensity must be between 0 and 2")
+    if not 0.25 <= args.sandworm_dispersion <= 2:
+        raise SystemExit("--sandworm-dispersion must be between 0.25 and 2")
     if not 0 <= args.gravity_strength <= 2:
         raise SystemExit("--gravity-strength must be between 0 and 2")
     if not 0.05 <= args.gravity_horizon <= 0.5:
@@ -3095,9 +3531,9 @@ def finalize_args(args):
     """Valida e resolve cores/caracteres. Devolve True se o modo e GPU."""
     if args.cursor in ("ripple", "resonance", "fluid"):
         args.cursor = "wake"
-    if args.cursor not in ("off", "lantern", "wake", "gravity"):
+    if args.cursor not in ("off", "lantern", "wake", "gravity", "sandworm"):
         args.cursor = "lantern"
-    if args.cursor in ("lantern", "wake", "gravity"):
+    if args.cursor in ("lantern", "wake", "gravity", "sandworm"):
         args.trail = True
     validate_numeric_args(args)
     if args.effect == "image" and not args.image:

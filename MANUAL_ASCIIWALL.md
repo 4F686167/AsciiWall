@@ -15,7 +15,7 @@ python3 asciiwall.py --help
 
 ## Effects and appearance
 
-GPU effects: fluid, drift, halo, caustics, contour, ripple, mesh, interference, constellation, cascade, capillary, aurora, topographic, ribbon, field.
+GPU effects: fluid, drift, halo, caustics, contour, ripple, mesh, interference, constellation, cascade, capillary, aurora, topographic, ribbon, field, sandstorm.
 
 CPU effects: contour, rain, wave, stars, image. Contour defaults to CPU in automatic mode. Select `--renderer gl` for GPU contour. Field uses a word as its background; extended mode is not supported for Field or CPU effects.
 
@@ -31,7 +31,68 @@ Palettes: amber, crimson, ember, forest, graphite, lavender, mint, mono, ocean, 
 
 The Control Center uses native sidebar navigation with seven sections: Appearance, Colors, Interaction, Settings, Gaming Mode, Performance and Updates. Advanced controls are expandable; Reload and Restore defaults are in advanced engine settings. Choose a preset, then Apply and save. Options marked with an asterisk require Start / restart. Closing the GUI does not stop the wallpaper. Restore defaults requests confirmation. The preview is illustrative, not an exact shader rendering. Installed monospace fonts are detected; custom font names are accepted. Missing recommended fonts are marked Not installed. Run `bash install.sh --fonts-only --dry-run` to check them or `bash install.sh --fonts-only` to install them with confirmation. Reopen the GUI afterwards. Font availability does not guarantee glyph coverage.
 
-Mouse options exposed in the GUI are Lantern (`lantern`), Wake (`wake`), Gravity (`gravity`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. The Interaction section displays an explanatory message when GPU mouse effects are unavailable. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
+Mouse options exposed in the GUI are Lantern (`lantern`), Wake (`wake`), Gravity (`gravity`), Sandworm (`sandworm`) and Off. Other CLI cursor modes remain experimental. CPU interaction is not supported in the current GUI configuration. The Interaction section displays an explanatory message when GPU mouse effects are unavailable. Local event capture (`--pointer events`) may intercept desktop clicks; `--pointer none` disables capture. Automatic capture is safer on generic Wayland.
+
+## Sandstorm and Sandworm
+
+Sandstorm is a GPU-only background that simulates the appearance of migrating
+desert dunes, fine ripples, windblown sand and atmospheric gusts. In Appearance,
+select Sandstorm; in Colors → Gradient, select Spice Storm for the warm desert
+palette. Spice Storm is also available with other GPU backgrounds.
+
+### Sandstorm controls
+
+These controls appear when Sandstorm is selected:
+
+| Control | CLI option | Range | Default | Description |
+|---|---|---:|---:|---|
+| Dune scale | `--sandstorm-scale` | 0.5–3.0 | 1.0 | Higher values produce larger dunes. |
+| Wind speed | `--sandstorm-wind` | 0–3.0 | 1.0 | Controls wind-driven motion independently of terrain migration. |
+| Storm intensity | `--sandstorm-storm` | 0–2.0 | 1.0 | Controls atmospheric dust, gusts and sand streams. |
+| Sand density | `--sandstorm-density` | 0–2.0 | 1.0 | Controls visible airborne sand and streams. |
+
+Wind speed 0 stops wind-driven advection, not the slow terrain migration.
+Storm intensity 0 reduces atmospheric effects but does not remove all sand;
+use Sand density to control the fine airborne grains separately.
+
+### Sandworm interaction
+
+Select Sandworm in Interaction with a GPU effect. Cursor movement raises
+and displaces the field and generates a fading trail of sand-like ridges and
+airborne grains. Faster movement produces a longer trail and stronger sand
+emission. Pausing lets the existing trail fade rather than resetting it.
+Large pointer jumps and cursor re-entry break the path.
+
+Radius controls trail width; Fade (s) controls trail persistence within the
+bounded history. Two extra controls appear when Sandworm is selected:
+
+| Control | CLI option | Range | Default | Description |
+|---|---|---:|---:|---|
+| Sand Intensity | `--sandworm-intensity` | 0–2.0 | 1.0 | Controls airborne grain intensity; 0 removes the airborne sand while retaining the raised trail. |
+| Sand Dispersion | `--sandworm-dispersion` | 0.25–2.0 | 1.0 | Controls lateral spread and wind drift. |
+
+Sandworm uses Sandstorm's prevailing wind when both are active; on other GPU
+backgrounds it uses its own default wind. Mouse capture must be supported and
+enabled. On KDE Wayland, Local events may be needed, but it can intercept
+desktop clicks; it is a restart-only setting.
+
+Example for a fresh configuration:
+
+```bash
+python3 asciiwall.py --renderer gl --effect sandstorm --gradient spice-storm --cursor sandworm
+```
+
+To update a running GPU engine and save its settings:
+
+```bash
+python3 asciiwall.py --set effect=sandstorm gradient=spice-storm cursor=sandworm
+python3 asciiwall.py --set sandstorm-wind=1.5 sandworm-intensity=1.2 sandworm-dispersion=0.8
+```
+
+All six new controls support live updates. Select **Apply and save** in the
+Control Center to persist changes. If switching from CPU to GPU or changing
+mouse capture, restart the engine. Saved settings override conflicting launch
+arguments.
 
 ## Monitors and performance
 
@@ -139,7 +200,7 @@ Open Colors → Custom, choose the character, accent and background colors, ente
 
 ## Gradient collection
 
-Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic, Nebula, Deep Ocean, Dracula, Nord, Solarized, Autumn and Prism. These are adapted themed ramps, not official theme implementations. Legacy gradient identifiers are accepted as aliases where applicable.
+Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic, Nebula, Deep Ocean, Dracula, Nord, Solarized, Autumn, Prism and Spice Storm. These are themed ramps, not official theme implementations. Legacy gradient identifiers are accepted as aliases where applicable.
 
 ## Gravity controls
 

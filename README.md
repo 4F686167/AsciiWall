@@ -6,7 +6,7 @@ A GPU-accelerated animated ASCII wallpaper engine for Linux, built with Python, 
 
 AsciiWall transforms your desktop into a customizable, animated ASCII environment with real-time visual effects, interactive lighting and extended multi-monitor support.
 
-**Development status:** Experimental alpha — v0.2.5-alpha
+**Development status:** Experimental alpha — v0.2.6-alpha
 
 ## AI-generated development
 
@@ -16,13 +16,13 @@ The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciif
 
 ## Features
 
-- 15 GPU-accelerated visual effects.
+- 16 GPU-accelerated visual effects, including Sandstorm.
 - Additional CPU-rendered effects.
-- 12 standard palettes, 16 gradient palettes and named custom presets.
+- 12 standard palettes, 17 gradient palettes and named custom presets.
 - Custom colors and monospace fonts.
 - Extended multi-monitor rendering.
 - Portrait and landscape monitor support.
-- Lantern, Wake and Gravity cursor interactions.
+- Lantern, Wake, Gravity and Sandworm cursor interactions.
 - Real-time configuration updates.
 - Graphical Control Center.
 - Static color palette swatches.
@@ -36,7 +36,7 @@ The project is inspired by [asciify-engine](https://github.com/ayangabryl/asciif
 AsciiWall includes automated regression tests and continuous integration
 through GitHub Actions.
 
-The v0.2.5-alpha update introduces hardened update validation, improved
+The v0.2.5-alpha update introduced hardened update validation, improved
 socket handling, clearer source code and static analysis regression checks.
 
 | Static analysis | Before | After |
@@ -56,7 +56,7 @@ limitations.
 
 ## Automated Tests
 
-Run the regression test suite from the repository directory:
+Run the 26-test headless regression suite from the repository directory:
 
     python3 -m unittest discover -s tests -v
 
@@ -167,11 +167,34 @@ The currently available interaction modes are:
 - **Lantern:** highlights the animated wallpaper around the cursor.
 - **Wake:** persistent expanding waves following cursor movement (GPU).
 - **Gravity:** spatial distortion with a compressed ASCII core and adjustable ring (GPU).
+- **Sandworm:** a moving raised trail with windblown sand, responsive to cursor speed (GPU).
 - **Off:** disables cursor interaction.
 
 Trail, Fluid and Automatic interaction modes are temporarily unavailable while their visual quality and performance are being improved.
 
 CPU-rendered effects do not currently support mouse interaction.
+
+## Sandstorm
+
+Sandstorm is a GPU desert effect with migrating dunes, surface ripples and
+drifting sand. Select **Sandstorm** in Appearance, **Spice Storm** in
+Colors → Gradient and optionally **Sandworm** in Interaction.
+
+Sandstorm has four live controls: Dune scale, Wind speed, Storm intensity and
+Sand density. Sandworm adds Sand Intensity and Sand Dispersion, and uses the
+existing Radius and Fade controls. When combined, Sandworm follows the
+prevailing wind of Sandstorm. Mouse capture must be available for the
+interaction to respond.
+
+For a fresh configuration:
+
+```bash
+python3 asciiwall.py --renderer gl --effect sandstorm --gradient spice-storm --cursor sandworm
+```
+
+Saved live settings take precedence over conflicting startup options.
+Use the Control Center to change and save existing configurations. See the
+[user manual](MANUAL_ASCIIWALL.md#sandstorm-and-sandworm) for control ranges and CLI examples.
 
 ## Font Customization
 
@@ -360,7 +383,7 @@ Open Colors → Custom, choose the character, accent and background colors, ente
 
 ## Gradient collection
 
-Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic, Nebula, Deep Ocean, Dracula, Nord, Solarized, Autumn and Prism. These are adapted themed ramps, not official theme implementations. Legacy gradient identifiers are accepted as aliases where applicable.
+Matrix, Retrowave, Cyberpunk, Vaporwave, Miami, Aurora, Inferno, Glacier, Toxic, Nebula, Deep Ocean, Dracula, Nord, Solarized, Autumn, Prism and Spice Storm. These are themed ramps, not official theme implementations. Legacy gradient identifiers are accepted as aliases where applicable.
 
 ## Gravity controls
 

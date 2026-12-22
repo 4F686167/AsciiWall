@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.2.6-alpha — Sandstorm Update
+
+### New effects and colors
+- Add Sandstorm, a GPU-accelerated desert landscape with migrating dunes, wind-shaped surface ripples, drifting dust and atmospheric gusts.
+- Add the Spice Storm gradient, a five-color ramp of deep brown, copper and warm sand tones.
+- Add Sandworm, a GPU cursor interaction that displaces the field into a raised trail with highlights, shadows and localized airborne grains.
+- Make Sandworm trail length and sand emission responsive to cursor movement; preserve the existing trail during pauses and let it fade naturally.
+- Prevent Sandworm from drawing a continuous path across large pointer jumps or re-entry.
+
+### Customization
+- Add Dune scale, Wind speed, Storm intensity and Sand density controls in Appearance when Sandstorm is selected.
+- Add Sand Intensity and Sand Dispersion controls in Interaction when Sandworm is selected, alongside radius and fade time.
+- Synchronize Sandworm's prevailing wind and wind drift with Sandstorm's Wind speed setting when both effects are active.
+- Keep the new controls live-editable and persistent without adding runtime dependencies.
+
+### Validation
+- Add eight headless regression tests covering GPU selection, configuration limits, saved settings, pause and expiry behavior, discontinuities and speed-dependent trail length. The suite now contains 26 tests.
+- Compile all 16 GPU field shaders and the display shader for OpenGL 3.3 and OpenGL ES 3.0 in an offscreen Mesa environment.
+- Verify that all six new controls affect the rendered field and that the expired Sandworm trail disappears.
+- New effects were iterated on Fedora KDE Wayland with two monitors; offscreen checks do not substitute for physical GPU, compositor or performance testing. Other environments remain unverified.
+
 ## v0.2.5-alpha — Security & Code Quality Update
 
 ### Security
